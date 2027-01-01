@@ -23,8 +23,11 @@ const config: Config = {
     'libs/**/*.(t|j)s',
     'apps/**/*.(t|j)s',
   ],
+  coveragePathIgnorePatterns: ['/node_modules/', '<rootDir>/src/generated/'],
   coverageDirectory: './coverage',
   testEnvironment: 'node',
+  // Nest loads this at runtime; decorator-only units (DTOs, config) need it too.
+  setupFiles: ['reflect-metadata'],
 };
 
 export default config;
