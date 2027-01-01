@@ -15,6 +15,7 @@ export interface TestApp {
     get(url: string): request.Test;
     post(url: string): request.Test;
     patch(url: string): request.Test;
+    delete(url: string): request.Test;
   };
 }
 
@@ -44,6 +45,8 @@ export async function createTestApp(): Promise<TestApp> {
     as: (userId?: string) => ({
       get: (url) => withUser(request(app.getHttpServer()).get(url), userId),
       post: (url) => withUser(request(app.getHttpServer()).post(url), userId),
+      delete: (url) =>
+        withUser(request(app.getHttpServer()).delete(url), userId),
       patch: (url) => withUser(request(app.getHttpServer()).patch(url), userId),
     }),
   };

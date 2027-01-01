@@ -9,8 +9,10 @@ import {
   Max,
   Min,
   MinLength,
+  ValidationError,
   validateSync,
 } from 'class-validator';
+import { parseBbox } from '../spatial/bbox';
 
 export enum NodeEnv {
   Development = 'development',
@@ -80,6 +82,15 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1)
   AUTH_THROTTLE_TTL_SECONDS: number = 60;
+
+  /**
+   * Optional "minLon,minLat,maxLon,maxLat" (WGS 84). When set, permit
+   * geometries must lie inside it, which catches swapped lat/lon input.
+   * Example for Nepal: 80.0,26.3,88.3,30.5
+   */
+  @IsOptional()
+  @IsString()
+  SERVICE_AREA_BBOX?: string;
 }
 
 export function validateEnv(
@@ -89,6 +100,20 @@ export function validateEnv(
     enableImplicitConversion: true,
   });
   const errors = validateSync(env, { skipMissingProperties: false });
+
+  if (
+    env.SERVICE_AREA_BBOX !== undefined &&
+    !parseBbox(env.SERVICE_AREA_BBOX)
+  ) {
+    errors.push(
+      Object.assign(new ValidationError(), {
+        property: 'SERVICE_AREA_BBOX',
+        constraints: {
+          bbox: 'SERVICE_AREA_BBOX must be "minLon,minLat,maxLon,maxLat" within WGS 84 ranges, with min < max',
+        },
+      }),
+    );
+  }
 
   if (errors.length > 0) {
     const details = errors

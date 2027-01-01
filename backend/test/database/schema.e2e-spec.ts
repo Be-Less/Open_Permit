@@ -70,8 +70,8 @@ describe('Database schema (PostGIS)', () => {
     width?: number,
   ) {
     return prisma.$executeRaw`
-      INSERT INTO permit_geometries (permit_id, geom, work_width_meters)
-      VALUES (${permitId}::uuid, ST_GeomFromText(${wkt}, ${srid}::int), ${width ?? null}::numeric)
+      INSERT INTO permit_geometries (permit_id, position, geom, work_width_meters)
+      VALUES (${permitId}::uuid, 0, ST_GeomFromText(${wkt}, ${srid}::int), ${width ?? null}::numeric)
     `;
   }
 

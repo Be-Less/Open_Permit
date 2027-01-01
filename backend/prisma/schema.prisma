@@ -284,12 +284,14 @@ model PermitGeometry {
   geom            Unsupported("geometry(Geometry,4326)")
   // Optional trench width to turn a centreline into a footprint.
   workWidthMeters Decimal?                               @map("work_width_meters") @db.Decimal(6, 2)
+  // Order of the work sites as submitted (0-based, unique per permit).
+  position        Int                                    @db.SmallInt
   label           String?                                @db.VarChar(100)
   createdAt       DateTime                               @default(now()) @map("created_at") @db.Timestamptz(3)
 
   permit Permit @relation(fields: [permitId], references: [id], onDelete: Cascade)
 
-  @@index([permitId])
+  @@unique([permitId, position])
   @@index([geom], map: "permit_geometries_geom_gist", type: Gist)
   @@map("permit_geometries")
 }

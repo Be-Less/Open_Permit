@@ -24,5 +24,8 @@ export const AuditAction = {
   MembershipRequested: 'membership.requested',
   MembershipAdded: 'membership.added',
   MembershipUpdated: 'membership.updated',
+  PermitCreated: 'permit.created',
+  PermitUpdated: 'permit.updated',
+  PermitDeleted: 'permit.deleted',
 } as const;
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];

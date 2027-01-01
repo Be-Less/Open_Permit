@@ -1,6 +1,7 @@
 import {
   MembershipStatus,
   OrganizationType,
+  PermitStatus,
   PrismaClient,
   UserStatus,
 } from '../../src/generated/prisma/client';
@@ -75,3 +76,38 @@ export async function createMember(
 
 export const createAdmin = (prisma: PrismaClient) =>
   createMember(prisma, OrganizationType.PLATFORM);
+
+/**
+ * A permit row in any status (the API only creates drafts), with one work
+ * site given as WKT in WGS 84.
+ */
+export async function createPermitRecord(
+  prisma: PrismaClient,
+  options: {
+    applicantOrganizationId: string;
+    createdById: string;
+    status?: PermitStatus;
+    projectName?: string;
+    startDate?: string;
+    endDate?: string;
+    wkt?: string;
+  },
+) {
+  const permit = await prisma.permit.create({
+    data: {
+      applicantOrganizationId: options.applicantOrganizationId,
+      createdById: options.createdById,
+      status: options.status ?? PermitStatus.DRAFT,
+      projectName: options.projectName ?? `Permit ${next()}`,
+      workType: 'WATER_SUPPLY',
+      roadName: 'Ring Road',
+      startDate: new Date(`${options.startDate ?? '2027-03-01'}T00:00:00Z`),
+      endDate: new Date(`${options.endDate ?? '2027-03-15'}T00:00:00Z`),
+    },
+  });
+  await prisma.$executeRaw`
+    INSERT INTO permit_geometries (permit_id, position, geom)
+    VALUES (${permit.id}::uuid, 0, ST_GeomFromText(${options.wkt ?? 'LINESTRING(85.324 27.7172, 85.325 27.7172)'}, 4326))
+  `;
+  return permit;
+}

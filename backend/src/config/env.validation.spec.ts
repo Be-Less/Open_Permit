@@ -61,4 +61,20 @@ describe('validateEnv', () => {
       validateEnv({ ...required, JWT_EXPIRES_IN_SECONDS: value }),
     ).toThrow(/JWT_EXPIRES_IN_SECONDS/);
   });
+
+  it('accepts a valid SERVICE_AREA_BBOX', () => {
+    expect(
+      validateEnv({ ...required, SERVICE_AREA_BBOX: '80.0,26.3,88.3,30.5' })
+        .SERVICE_AREA_BBOX,
+    ).toBe('80.0,26.3,88.3,30.5');
+  });
+
+  it.each(['80,26,88', '88.3,26.3,80.0,30.5', '80,26,200,30'])(
+    'rejects SERVICE_AREA_BBOX=%s',
+    (value) => {
+      expect(() =>
+        validateEnv({ ...required, SERVICE_AREA_BBOX: value }),
+      ).toThrow(/SERVICE_AREA_BBOX/);
+    },
+  );
 });
