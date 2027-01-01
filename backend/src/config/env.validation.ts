@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -91,6 +92,23 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   SERVICE_AREA_BBOX?: string;
+
+  /** Work sites closer than this (metres) are flagged as proximity conflicts. */
+  @Type(() => Number)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0.5)
+  @Max(100)
+  CONFLICT_BUFFER_METERS: number = 5;
+
+  /**
+   * Non-overlapping work periods this many days apart (or fewer) on the same
+   * stretch are reported as "Dig Once" coordination opportunities. 0 disables.
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(730)
+  COORDINATION_WINDOW_DAYS: number = 90;
 }
 
 export function validateEnv(

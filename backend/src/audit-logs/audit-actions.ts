@@ -27,5 +27,10 @@ export const AuditAction = {
   PermitCreated: 'permit.created',
   PermitUpdated: 'permit.updated',
   PermitDeleted: 'permit.deleted',
+  ConflictDetected: 'conflict.detected',
+  ConflictReclassified: 'conflict.reclassified',
+  ConflictReopened: 'conflict.reopened',
+  ConflictCleared: 'conflict.cleared',
+  ConflictStatusChanged: 'conflict.status_changed',
 } as const;
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];

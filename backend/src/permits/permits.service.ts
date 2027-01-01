@@ -5,14 +5,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   MembershipRole,
   PermitStatus,
   Prisma,
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import type { EnvironmentVariables } from '../config/env.validation';
 import { AuthUser } from '../auth/auth-user';
 import { AuditAction } from '../audit-logs/audit-actions';
 import { diff, snapshot } from '../audit-logs/audit-diff';
@@ -23,15 +21,14 @@ import {
   paginated,
   toPrismaPage,
 } from '../common/pagination/paginated';
-import { Bbox, parseBbox } from '../spatial/bbox';
+import { parseBbox } from '../spatial/bbox';
+import { WorkSiteValidator } from '../spatial/work-site-validator.service';
 import {
-  GeometryInput,
   SpatialRepository,
   StoredGeometry,
 } from '../spatial/spatial.repository';
 import { CreatePermitDto } from './dto/create-permit.dto';
 import { ListPermitsQueryDto } from './dto/list-permits-query.dto';
-import { PermitGeometryInputDto } from './dto/permit-geometry.dto';
 import { PermitDto } from './dto/permit.dto';
 import { UpdatePermitDto } from './dto/update-permit.dto';
 import {
@@ -67,17 +64,12 @@ const PERMIT_AUDIT_FIELDS = [
 
 @Injectable()
 export class PermitsService {
-  private readonly serviceArea?: Bbox;
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly spatial: SpatialRepository,
     private readonly audit: AuditLogService,
-    config: ConfigService<EnvironmentVariables, true>,
-  ) {
-    const bbox = config.get('SERVICE_AREA_BBOX', { infer: true });
-    this.serviceArea = bbox ? (parseBbox(bbox) ?? undefined) : undefined;
-  }
+    private readonly workSites: WorkSiteValidator,
+  ) {}
 
   async create(actor: AuthUser, dto: CreatePermitDto): Promise<PermitDto> {
     const applicantOrganizationId = this.resolveApplicantOrganization(
@@ -85,7 +77,7 @@ export class PermitsService {
       dto.applicantOrganizationId,
     );
     this.assertDateRange(dto.startDate, dto.endDate);
-    const geometries = await this.validateGeometries(dto.geometries);
+    const geometries = await this.workSites.prepare(dto.geometries);
 
     const id = await this.prisma.$transaction(async (tx) => {
       const permit = await tx.permit.create({
@@ -199,7 +191,7 @@ export class PermitsService {
     const endDate = dto.endDate ?? fromDbDate(current.endDate);
     this.assertDateRange(startDate, endDate);
     const geometries = dto.geometries
-      ? await this.validateGeometries(dto.geometries)
+      ? await this.workSites.prepare(dto.geometries)
       : undefined;
 
     await this.prisma.$transaction(async (tx) => {
@@ -386,32 +378,6 @@ export class PermitsService {
     if (endDate < startDate) {
       throw new BadRequestException('endDate must be on or after startDate');
     }
-  }
-
-  private async validateGeometries(
-    items: PermitGeometryInputDto[],
-  ): Promise<GeometryInput[]> {
-    // Rebuild each geometry from type + coordinates only, dropping any other
-    // GeoJSON members (e.g. a legacy "crs" that would change interpretation).
-    const cleaned: GeometryInput[] = items.map((item) => ({
-      label: item.label ?? null,
-      workWidthMeters: item.workWidthMeters ?? null,
-      geometry: {
-        type: item.geometry.type,
-        coordinates: item.geometry.coordinates,
-      } as GeometryInput['geometry'],
-    }));
-
-    const problems = await this.spatial.validate(
-      cleaned.map((c) => c.geometry),
-      this.serviceArea,
-    );
-    if (problems.length > 0) {
-      throw new BadRequestException(
-        problems.map((p) => `geometries[${p.index}].geometry: ${p.reason}`),
-      );
-    }
-    return cleaned;
   }
 
   private toDto(

@@ -12,6 +12,7 @@ import { MembershipsModule } from './memberships/memberships.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
 import { SpatialModule } from './spatial/spatial.module';
 import { PermitsModule } from './permits/permits.module';
+import { ConflictsModule } from './conflicts/conflicts.module';
 import { RequestContextInterceptor } from './common/request-context/request-context';
 
 @Module({
@@ -30,6 +31,7 @@ import { RequestContextInterceptor } from './common/request-context/request-cont
     UsersModule,
     MembershipsModule,
     PermitsModule,
+    ConflictsModule,
   ],
   providers: [
     // Registered as providers (not in main.ts) so e2e tests that import
