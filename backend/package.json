@@ -23,19 +23,22 @@
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:drift": "prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code"
+    "db:drift": "prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code",
+    "admin:create": "ts-node --transpile-only src/cli/create-admin.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.0.1",
     "@nestjs/core": "^12.0.1",
+    "@nestjs/jwt": "12.0.6",
     "@nestjs/mapped-types": "^12.0.1",
     "@nestjs/observe": "^0.1.8",
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/swagger": "12.2.0",
+    "@nestjs/throttler": "6.8.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
-    "bcrypt": "^6.0.0",
+    "argon2": "0.45.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dotenv": "18.0.10",
@@ -49,7 +52,6 @@
     "@nestjs/mau": "^0.2.6",
     "@nestjs/schematics": "^12.0.0",
     "@nestjs/testing": "^12.0.1",
-    "@types/bcrypt": "^6.0.0",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
@@ -68,7 +70,7 @@
     "typescript": "^6.0.2"
   },
   "allowScripts": {
-    "bcrypt@6.0.0": true,
-    "@prisma/engines@7.10.1": true
+    "@prisma/engines@7.10.1": true,
+    "argon2@0.45.3": true
   }
 }

@@ -8,6 +8,7 @@ import {
   Matches,
   Max,
   Min,
+  MinLength,
   validateSync,
 } from 'class-validator';
 
@@ -56,6 +57,29 @@ export class EnvironmentVariables {
   )
   @IsBoolean()
   SWAGGER_ENABLED?: boolean;
+
+  /** HMAC key for signing access tokens. Generate with `openssl rand -base64 48`. */
+  @IsString()
+  @MinLength(32, { message: 'JWT_SECRET must be at least 32 characters' })
+  JWT_SECRET: string;
+
+  /** Access token lifetime in seconds (default 1 hour). */
+  @Type(() => Number)
+  @IsInt()
+  @Min(60)
+  @Max(86400)
+  JWT_EXPIRES_IN_SECONDS: number = 3600;
+
+  /** Max login/register attempts per client IP per window. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  AUTH_THROTTLE_LIMIT: number = 10;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  AUTH_THROTTLE_TTL_SECONDS: number = 60;
 }
 
 export function validateEnv(

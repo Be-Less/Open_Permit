@@ -4,9 +4,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
-import { AuthenticationGuard } from '../../src/auth/guards/authentication.guard';
+import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../src/prisma/prisma.service';
-import { TEST_USER_HEADER, TestAuthenticationGuard } from './test-auth.guard';
 
 export interface TestApp {
   app: INestApplication<App>;
@@ -19,19 +18,25 @@ export interface TestApp {
   };
 }
 
-/** The full application with token authentication replaced by TestAuthenticationGuard. */
+/**
+ * The full application, unmodified. `as(userId)` sends a real access token
+ * signed with the application's JWT configuration, so every request goes
+ * through the production authentication guard.
+ */
 export async function createTestApp(): Promise<TestApp> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(AuthenticationGuard)
-    .useClass(TestAuthenticationGuard)
-    .compile();
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+  }).compile();
 
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();
 
+  const jwt = app.get(JwtService);
   const withUser = (test: request.Test, userId?: string) =>
-    userId ? test.set(TEST_USER_HEADER, userId) : test;
+    userId
+      ? test.set('Authorization', `Bearer ${jwt.sign({ sub: userId })}`)
+      : test;
 
   return {
     app,
