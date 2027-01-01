@@ -1,0 +1,146 @@
+// Everyday wording for everything the API names in code. The UI never shows
+// raw values like REQUESTED_MODIFICATION to people.
+
+import type {
+  ConflictFinding,
+  ConflictStatus,
+  PermitStatus,
+  ProjectAction,
+  Role,
+  Severity,
+  WorkflowAction,
+  WorkType,
+} from '../api/types';
+
+export type Tone = 'grey' | 'blue' | 'amber' | 'green' | 'red';
+
+export const STATUS: Record<PermitStatus, { label: string; tone: Tone; help: string }> = {
+  DRAFT: {
+    label: 'Not sent yet',
+    tone: 'grey',
+    help: 'Only your organization can see this. Send it for review when it is ready.',
+  },
+  SUBMITTED: {
+    label: 'Sent for review',
+    tone: 'blue',
+    help: 'Waiting for the city to start reviewing it.',
+  },
+  UNDER_REVIEW: {
+    label: 'Being reviewed',
+    tone: 'blue',
+    help: 'A reviewer at the city is looking at it now.',
+  },
+  REQUESTED_MODIFICATION: {
+    label: 'Changes requested',
+    tone: 'amber',
+    help: 'The reviewer asked for changes. Edit the application and send it again.',
+  },
+  APPROVED: {
+    label: 'Approved',
+    tone: 'green',
+    help: 'Work may start once a contractor is assigned.',
+  },
+  REJECTED: { label: 'Rejected', tone: 'red', help: 'This application was turned down.' },
+  IN_PROGRESS: { label: 'Work in progress', tone: 'amber', help: 'The road work is under way.' },
+  COMPLETED: { label: 'Finished', tone: 'green', help: 'The work is done and the road restored.' },
+  CANCELLED: { label: 'Cancelled', tone: 'grey', help: 'This permit was cancelled.' },
+};
+
+export const WORK_TYPE: Record<WorkType, string> = {
+  WATER_SUPPLY: 'Water supply',
+  SEWERAGE: 'Sewerage',
+  DRAINAGE: 'Drainage',
+  ELECTRICITY: 'Electricity',
+  TELECOM: 'Telephone / internet',
+  GAS: 'Gas',
+  ROAD_WORKS: 'Road works',
+  OTHER: 'Other',
+};
+
+export const ROLE: Record<Role, string> = {
+  ADMIN: 'Administrator',
+  UTILITY_PROVIDER: 'Utility company',
+  AUTHORITY: 'City / authority',
+  CONTRACTOR: 'Contractor',
+};
+
+export const ORG_TYPE: Record<string, string> = {
+  PLATFORM: 'Platform',
+  UTILITY_PROVIDER: 'Utility company',
+  AUTHORITY: 'City / authority',
+  CONTRACTOR: 'Contractor',
+};
+
+export const SEVERITY: Record<Severity, { label: string; tone: Tone; icon: string }> = {
+  CRITICAL: { label: 'Same place, same time', tone: 'red', icon: '⛔' },
+  WARNING: { label: 'Very close, same time', tone: 'amber', icon: '⚠️' },
+  COORDINATION: { label: 'Same place, different time: a chance to dig once', tone: 'blue', icon: '🤝' },
+  INFO: { label: 'Nearby, different time', tone: 'grey', icon: 'ℹ️' },
+};
+
+export const CONFLICT_STATUS: Record<ConflictStatus, string> = {
+  OPEN: 'Not handled yet',
+  ACKNOWLEDGED: 'Being handled',
+  RESOLVED: 'Resolved',
+  DISMISSED: 'Not a real problem',
+};
+
+export const ACTION: Record<WorkflowAction, string> = {
+  submit: 'Send for review',
+  startReview: 'Start reviewing',
+  approve: 'Approve',
+  reject: 'Reject',
+  requestModification: 'Ask for changes',
+  cancel: 'Cancel this permit',
+  startWork: 'Start work',
+  complete: 'Mark as finished',
+};
+
+export const PROJECT_ACTION: Record<ProjectAction, string> = {
+  assignContractor: 'Choose a contractor',
+  removeContractor: 'Remove contractor',
+  startWork: 'Start work',
+  updateProgress: 'Report progress',
+  complete: 'Mark work as finished',
+  verifyRestoration: 'Confirm the road is restored',
+};
+
+export const RESTORATION: Record<string, string> = {
+  NOT_STARTED: 'Not started',
+  IN_PROGRESS: 'In progress',
+  COMPLETED: 'Done (waiting for the city to check)',
+  VERIFIED: 'Checked and approved by the city',
+};
+
+/** "12 Mar 2027" */
+export function formatDate(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value.length === 10 ? `${value}T00:00:00` : value);
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function formatDateTime(value: string): string {
+  return new Date(value).toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatMeters(meters: number): string {
+  return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
+}
+
+/** One sentence explaining a conflict in plain words. */
+export function explainConflict(c: Pick<ConflictFinding, 'spatialRelation' | 'distanceMeters' | 'temporalRelation' | 'overlapStartDate' | 'overlapEndDate' | 'gapDays'>): string {
+  const where =
+    c.spatialRelation === 'OVERLAP'
+      ? 'Both jobs dig in the same place'
+      : `The two jobs are only ${c.distanceMeters.toFixed(1)} m apart`;
+  const when =
+    c.temporalRelation === 'OVERLAP'
+      ? `at the same time (${formatDate(c.overlapStartDate)} – ${formatDate(c.overlapEndDate)})`
+      : `${c.gapDays} day${c.gapDays === 1 ? '' : 's'} apart`;
+  return `${where}, ${when}.`;
+}
