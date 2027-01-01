@@ -35,8 +35,48 @@ describe('Demo data (npm run db:seed)', () => {
         'SUBMITTED',
         'SUBMITTED',
         'UNDER_REVIEW',
+        'UNDER_REVIEW',
       ].sort(),
     );
+  });
+
+  it('routes each permit to the municipality it is in', async () => {
+    const routed = await t.prisma.permitAuthority.findMany({
+      include: {
+        permit: { select: { projectName: true } },
+        organization: { select: { name: true } },
+      },
+    });
+    const to = (project: string) =>
+      routed
+        .filter((r) => r.permit.projectName === project)
+        .map(
+          (r) => `${r.organization.name} (${r.responsibility}, ${r.decision})`,
+        )
+        .sort();
+
+    expect(to('Drinking water pipeline, Budhanilkantha')).toEqual([
+      'Budhanilkantha Municipality (APPROVAL, PENDING)',
+      'Budhanilkantha Municipality, Ward No. 3 (NOTIFICATION, PENDING)',
+    ]);
+    // Crossing into Tokha: Budhanilkantha has approved, Tokha still to decide.
+    expect(to('Pipeline extension to Tokha')).toEqual([
+      'Budhanilkantha Municipality (APPROVAL, APPROVED)',
+      'Tokha Municipality (APPROVAL, PENDING)',
+    ]);
+    expect(to('New Baneshwor service connections')).toEqual([
+      'Kathmandu Metropolitan City (APPROVAL, APPROVED)',
+    ]);
+  });
+
+  it('includes responses from the other department and the ward', async () => {
+    const notes = await t.prisma.permitComment.findMany({
+      include: { organization: { select: { name: true } } },
+    });
+    expect(notes.map((n) => n.organization.name).sort()).toEqual([
+      'Budhanilkantha Municipality, Ward No. 3',
+      'Nepal Telecom',
+    ]);
   });
 
   it('produces real conflicts, including a CRITICAL one that blocks approval', async () => {
@@ -73,7 +113,7 @@ describe('Demo data (npm run db:seed)', () => {
 
   it('leaves notifications for the demo users to find', async () => {
     const reviewer = await t.prisma.user.findUniqueOrThrow({
-      where: { email: 'reviewer@openpermit.demo' },
+      where: { email: 'budhanilkantha@openpermit.demo' },
     });
     const types = (
       await t.prisma.notification.findMany({ where: { userId: reviewer.id } })

@@ -40,6 +40,8 @@ describe('Scenario: two utilities, one road (e2e)', () => {
       http().post(url).set('Authorization', `Bearer ${token}`).send(body),
     patch: (url: string, body: object) =>
       http().patch(url).set('Authorization', `Bearer ${token}`).send(body),
+    put: (url: string, body: object) =>
+      http().put(url).set('Authorization', `Bearer ${token}`).send(body),
   });
 
   it('runs from registration to verified road restoration', async () => {
@@ -60,7 +62,25 @@ describe('Scenario: two utilities, one road (e2e)', () => {
       ).body.id as string;
     const waterOrg = await org('City Water Board', 'WATER', 'UTILITY_PROVIDER');
     const telecomOrg = await org('City Telecom', 'TEL', 'UTILITY_PROVIDER');
-    const cityOrg = await org('City Roads Department', 'ROADS', 'AUTHORITY');
+    const cityOrg = await org('City Municipality', 'CITY', 'AUTHORITY');
+    // The city's boundary decides which applications it approves.
+    await admin
+      .put(`/api/v1/organizations/${cityOrg}/jurisdiction`, {
+        level: 'MUNICIPALITY',
+        area: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [85.2, 27.6],
+              [85.5, 27.6],
+              [85.5, 27.8],
+              [85.2, 27.8],
+              [85.2, 27.6],
+            ],
+          ],
+        },
+      })
+      .expect(200);
     const builderOrg = await org('Road Builders Ltd', 'RBL', 'CONTRACTOR');
 
     // 3. Staff register themselves; the administrator approves each request.

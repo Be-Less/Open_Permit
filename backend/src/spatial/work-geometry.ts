@@ -30,7 +30,26 @@ export const MAX_VERTICES_PER_GEOMETRY = 5000;
  * self-intersection) is checked by PostGIS afterwards.
  * Returns a list of problems; empty means structurally valid.
  */
-export function validateWorkGeometry(value: unknown): string[] {
+export interface GeometryRules {
+  types: readonly WorkGeometryType[];
+  maxVertices: number;
+}
+
+const WORK_SITE_RULES: GeometryRules = {
+  types: WORK_GEOMETRY_TYPES,
+  maxVertices: MAX_VERTICES_PER_GEOMETRY,
+};
+
+/** Administrative boundaries: areas only, and far more detailed than work sites. */
+export const BOUNDARY_RULES: GeometryRules = {
+  types: ['Polygon', 'MultiPolygon'],
+  maxVertices: 100_000,
+};
+
+export function validateWorkGeometry(
+  value: unknown,
+  rules: GeometryRules = WORK_SITE_RULES,
+): string[] {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return ['geometry must be a GeoJSON geometry object'];
   }
@@ -39,8 +58,8 @@ export function validateWorkGeometry(value: unknown): string[] {
     coordinates?: unknown;
   };
 
-  if (!WORK_GEOMETRY_TYPES.includes(type as WorkGeometryType)) {
-    return [`geometry type must be one of ${WORK_GEOMETRY_TYPES.join(', ')}`];
+  if (!rules.types.includes(type as WorkGeometryType)) {
+    return [`geometry type must be one of ${rules.types.join(', ')}`];
   }
 
   const problems: string[] = [];
@@ -124,9 +143,9 @@ export function validateWorkGeometry(value: unknown): string[] {
       break;
   }
 
-  if (vertices > MAX_VERTICES_PER_GEOMETRY) {
+  if (vertices > rules.maxVertices) {
     problems.push(
-      `geometry has ${vertices} vertices; the maximum is ${MAX_VERTICES_PER_GEOMETRY}`,
+      `geometry has ${vertices} vertices; the maximum is ${rules.maxVertices}`,
     );
   }
   // Report at most a handful of coordinate problems, not thousands.
@@ -134,7 +153,10 @@ export function validateWorkGeometry(value: unknown): string[] {
 }
 
 /** class-validator decorator wrapping validateWorkGeometry. */
-export function IsWorkGeometry(options?: ValidationOptions): PropertyDecorator {
+export function IsWorkGeometry(
+  options?: ValidationOptions,
+  rules: GeometryRules = WORK_SITE_RULES,
+): PropertyDecorator {
   return (target, propertyKey) => {
     registerDecorator({
       name: 'isWorkGeometry',
@@ -142,9 +164,10 @@ export function IsWorkGeometry(options?: ValidationOptions): PropertyDecorator {
       propertyName: propertyKey as string,
       options,
       validator: {
-        validate: (value: unknown) => validateWorkGeometry(value).length === 0,
+        validate: (value: unknown) =>
+          validateWorkGeometry(value, rules).length === 0,
         defaultMessage: (args) =>
-          `${args?.property ?? 'geometry'}: ${validateWorkGeometry(args?.value).join('; ')}`,
+          `${args?.property ?? 'geometry'}: ${validateWorkGeometry(args?.value, rules).join('; ')}`,
       },
     });
   };

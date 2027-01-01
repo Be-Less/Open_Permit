@@ -49,15 +49,21 @@ npm run dev                        # http://localhost:5173
 All accounts use the password **`OpenPermit-Demo-2027`** (override with `DEMO_PASSWORD`). The seed only
 runs on an empty database and refuses `NODE_ENV=production`.
 
-| Email | Role | What to try |
+The demo is set in the Kathmandu Valley. Its municipal boundaries are **approximate boxes, for
+demonstration only**.
+
+| Email | Who | What to try |
 |---|---|---|
-| `admin@openpermit.demo` | Admin | Approve the pending join request, manage organizations |
-| `water@openpermit.demo` | Utility (KUKL, water) | Permits in every stage; one conflicts with two others |
-| `telecom@openpermit.demo` | Utility (Nepal Telecom) | A fibre permit crossing the water main |
-| `electricity@openpermit.demo` | Utility (Nepal Electricity Authority) | A cable 3 m from the water main |
-| `reviewer@openpermit.demo` | Authority (Kathmandu Metropolitan City) | Review: approval is blocked by a CRITICAL conflict |
-| `contractor@openpermit.demo` | Contractor (Himal Builders) | Report progress on a job under way |
-| `newcomer@openpermit.demo` | Pending | Cannot sign in until the admin approves |
+| `water@openpermit.demo` | Khanepani (KUKL), utility | Apply for a pipeline in Budhanilkantha and see who will approve it |
+| `budhanilkantha@openpermit.demo` | Budhanilkantha Municipality | Review the pipeline (a serious clash must be handled first) |
+| `ward3@openpermit.demo` | Budhanilkantha Ward No. 3 | Informed of work in the ward; can respond, cannot approve |
+| `tokha@openpermit.demo` | Tokha Municipality | Give the second approval for the pipeline crossing into Tokha |
+| `telecom@openpermit.demo` | Nepal Telecom, utility | Working at the same spot; has responded to Khanepani |
+| `electricity@openpermit.demo` | Nepal Electricity Authority, utility | A cable 3 m from the water pipeline |
+| `kathmandu@openpermit.demo` | Kathmandu Metropolitan City | Approved jobs under way in Kathmandu |
+| `contractor@openpermit.demo` | Himal Builders, contractor | Report progress on a job under way |
+| `admin@openpermit.demo` | Administrator | Approve the pending user; manage offices and boundaries |
+| `newcomer@openpermit.demo` | Pending user | Cannot sign in until the admin approves |
 
 ### The first administrator (real deployments)
 
@@ -81,10 +87,38 @@ nobody can pick their own role:
 |---|---|---|
 | Platform | **ADMIN** | Manage organizations and users, approve join requests, see everything |
 | Utility provider | **UTILITY_PROVIDER** | Create, edit, submit and cancel their organization's permits; assign contractors |
-| Authority | **AUTHORITY** | Review permits, investigate and resolve conflicts, verify restoration |
+| Authority (municipality, road agency or ward) | **AUTHORITY** | Municipalities and road agencies approve work inside their boundary; wards are informed and can respond |
 | Contractor | **CONTRACTOR** | See assigned projects, start work, report progress, complete with restoration details |
 
 New users register, choose an organization, and can sign in once an administrator approves them.
+
+### Who approves a permit?
+
+**The municipality whose roads are dug up.** Each authority organization has a **jurisdiction**
+(a level and a boundary on the map):
+
+| Level | Role in a permit |
+|---|---|
+| `MUNICIPALITY` (metropolitan / sub-metropolitan / municipality / rural municipality) | **Must approve** work inside its boundary |
+| `ROAD_AGENCY` (e.g. Department of Roads, for the roads it manages) | **Must approve** work inside its corridor |
+| `WARD` (belongs to a municipality) | **Is informed**, can see the permit and respond; does not approve |
+
+When a permit is submitted, it is routed automatically by where the work is drawn:
+
+- **Approvers:** every municipality or road agency whose area the work touches must approve it.
+  Across a boundary (e.g. Budhanilkantha into Tokha), **all of them must approve**. One rejecting,
+  or asking for changes, decides.
+- **Wards:** the wards it touches are told.
+- **Nobody else:** authorities elsewhere cannot see it.
+- **Uncovered locations:** if no registered municipality covers the location, submission is refused
+  with a clear message.
+- **Before sending:** `POST /jurisdictions/lookup` tells the applicant who will decide.
+- **Departments with clashing work** at the same spot are notified and can **respond with a note**
+  on the permit (`/permits/:id/comments`), as can the ward. The approving municipality sees the notes
+  and coordinates, e.g. one trench shared by two utilities.
+
+**Boundaries:** administrators set them with `PUT /organizations/:id/jurisdiction`, using a GeoJSON
+Polygon or MultiPolygon. Load official boundaries from the Survey Department or OpenStreetMap.
 
 ### Permit lifecycle
 
@@ -100,6 +134,8 @@ CANCELLED is possible from any state before work starts.
 - **Submitting** runs conflict detection in the same transaction and refuses a start date in the past.
 - **Approving** re-runs detection. While a **CRITICAL** conflict is still open, approval is refused
   unless the reviewer acknowledges or resolves it, or writes an override reason (which is audited).
+- **Several responsible municipalities:** the permit is approved only once each of them has
+  approved it.
 - **Rejecting** or requesting changes requires comments.
 - **Rejected, cancelled and completed permits** release the road: their open conflicts are cleared.
 
@@ -138,6 +174,8 @@ All routes are under `/api/v1` and, except health, login and registration, need
 | Users & memberships | `GET /users`, `GET/PATCH /users/:id`, `PATCH /memberships/:id` |
 | Permits | `POST/GET /permits`, `GET/PATCH/DELETE /permits/:id` (filters include a map `bbox`) |
 | Workflow | `POST /permits/:id/submit`, `start-review`, `approve`, `reject`, `request-modification`, `cancel`; `GET /permits/:id/history` |
+| Jurisdictions | `GET /jurisdictions` (boundaries for maps), `POST /jurisdictions/lookup` (who would approve), `PUT /organizations/:id/jurisdiction` (admin) |
+| Coordination notes | `GET /permits/:id/comments`, `POST /permits/:id/comments` |
 | Conflicts | `POST /conflicts/check` (preview), `GET /conflicts`, `GET/PATCH /conflicts/:id`, `GET /permits/:id/conflicts`, `POST /permits/:id/conflicts/detect` |
 | Projects | `GET /projects`, `GET /projects/:id`, `POST/DELETE /projects/:id/assignments`, `POST /projects/:id/start`, `PATCH /projects/:id/progress`, `POST /projects/:id/complete`, `POST /projects/:id/verify-restoration` |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/:id/read`, `POST /notifications/read-all` |
@@ -169,6 +207,7 @@ backend/src/
   spatial/         all PostGIS SQL, GeoJSON validation
   scheduling/      work-period overlap logic
   conflicts/       the detection engine, storage, reviewer decisions
+  jurisdictions/   municipal / ward / road-agency boundaries and routing
   approval/        submit / review / approve / reject / cancel
   projects/        contractors, progress, completion, restoration
   notifications/   audit-logs/   common/   config/
@@ -234,5 +273,5 @@ migrations on every run, so they never touch your development data.
 - [ ] Known gaps in this version:
   - no password reset or email delivery
   - tokens cannot be revoked before they expire (suspending a user takes effect immediately regardless)
-  - no per-authority jurisdiction: any authority can review any permit
+  - municipal boundaries must be loaded from official data (the demo uses approximate boxes)
   - no document or photo uploads

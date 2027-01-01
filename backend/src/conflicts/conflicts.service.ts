@@ -1,10 +1,12 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import {
+  AuthorityResponsibility,
   ConflictSeverity,
   ConflictStatus,
   MembershipRole,
@@ -25,7 +27,12 @@ import {
 } from '../common/pagination/paginated';
 import { SpatialRepository } from '../spatial/spatial.repository';
 import { WorkSiteValidator } from '../spatial/work-site-validator.service';
-import { canViewPermit, permitVisibilityWhere } from '../permits/permit-access';
+import {
+  canViewPermit,
+  PermitAccessInfo,
+  permitVisibilityWhere,
+  responsibleAuthorityIds,
+} from '../permits/permit-access';
 import {
   ACTIVE_PERMIT_STATUSES,
   NOTE_REQUIRED_STATUSES,
@@ -301,6 +308,7 @@ export class ConflictsService {
     permitId: string,
   ): Promise<DetectionResultDto> {
     const permit = await this.loadVisiblePermit(actor, permitId);
+    this.assertApprover(actor, [permit]);
     if (!ACTIVE_PERMIT_STATUSES.includes(permit.status)) {
       throw new ConflictException(
         `Conflicts are only detected for active permits, not ${permit.status} ones`,
@@ -375,6 +383,11 @@ export class ConflictsService {
     dto: UpdateConflictDto,
   ): Promise<ConflictDto> {
     const current = await this.loadVisibleConflict(actor, id);
+    const involved = await this.prisma.permitAuthority.findMany({
+      where: { permitId: { in: [current.permitAId, current.permitBId] } },
+      select: { organizationId: true, responsibility: true },
+    });
+    this.assertApprover(actor, [{ authorities: involved }]);
     if (dto.status === current.status) {
       throw new BadRequestException(`Conflict is already ${current.status}`);
     }
@@ -484,15 +497,14 @@ export class ConflictsService {
             permitNumber: true,
             applicantOrganizationId: true,
             applicantOrganization: { select: { name: true } },
+            authorities: {
+              where: { responsibility: AuthorityResponsibility.APPROVAL },
+              select: { organizationId: true },
+            },
           },
         })
       ).map((p) => [p.id, p]),
     );
-    const reviewers = conflicts.some(
-      (c) => c.severity === ConflictSeverity.CRITICAL,
-    )
-      ? await this.notifications.usersWithRole(tx, MembershipRole.AUTHORITY)
-      : [];
 
     for (const conflict of conflicts) {
       const a = permits.get(conflict.permitAId)!;
@@ -529,6 +541,12 @@ export class ConflictsService {
       }
 
       if (conflict.severity === ConflictSeverity.CRITICAL) {
+        // The reviewers of the offices that approve either permit.
+        const reviewers = await this.notifications.membersOf(
+          tx,
+          [...a.authorities, ...b.authorities].map((x) => x.organizationId),
+          [MembershipRole.AUTHORITY],
+        );
         await this.notifications.notify(tx, {
           recipientIds: reviewers,
           type: NotificationType.CONFLICT_DETECTED,
@@ -576,12 +594,33 @@ export class ConflictsService {
     return conflict;
   }
 
+  /**
+   * Handling conflicts is for the offices that approve the permits involved
+   * (or an administrator); a ward, or an authority elsewhere, may only look.
+   */
+  private assertApprover(
+    actor: AuthUser,
+    permits: Pick<PermitAccessInfo, 'authorities'>[],
+  ): void {
+    const approves = permits.some(
+      (p) =>
+        responsibleAuthorityIds(actor, p, AuthorityResponsibility.APPROVAL)
+          .length > 0,
+    );
+    if (!isAdmin(actor) && !approves) {
+      throw new ForbiddenException(
+        'Only the offices that must approve these permits can handle this conflict',
+      );
+    }
+  }
+
   private async loadVisiblePermit(actor: AuthUser, permitId: string) {
     const permit = await this.prisma.permit.findUnique({
       where: { id: permitId },
       select: {
         status: true,
         applicantOrganizationId: true,
+        authorities: { select: { organizationId: true, responsibility: true } },
         project: {
           select: {
             assignments: { select: { contractorOrganizationId: true } },
@@ -589,19 +628,18 @@ export class ConflictsService {
         },
       },
     });
-    if (
-      !permit ||
-      !canViewPermit(actor, {
-        status: permit.status,
-        applicantOrganizationId: permit.applicantOrganizationId,
-        contractorOrganizationIds:
-          permit.project?.assignments.map((a) => a.contractorOrganizationId) ??
-          [],
-      })
-    ) {
+    const access = permit && {
+      status: permit.status,
+      applicantOrganizationId: permit.applicantOrganizationId,
+      contractorOrganizationIds:
+        permit.project?.assignments.map((a) => a.contractorOrganizationId) ??
+        [],
+      authorities: permit.authorities,
+    };
+    if (!access || !canViewPermit(actor, access)) {
       throw new NotFoundException('Permit not found');
     }
-    return permit;
+    return access;
   }
 
   private conflictData(finding: ConflictFinding, evaluatedAt: Date) {

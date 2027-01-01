@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PermitStatus, WorkType } from '../../generated/prisma/client';
+import {
+  AuthorityDecision,
+  AuthorityResponsibility,
+  JurisdictionLevel,
+  PermitStatus,
+  WorkType,
+} from '../../generated/prisma/client';
 import { PermitGeometryDto } from './permit-geometry.dto';
 import { WORKFLOW_ACTIONS, type WorkflowAction } from '../permit-workflow';
 
@@ -20,6 +26,36 @@ class PermitUserDto {
 
   @ApiProperty()
   name: string;
+}
+
+export class PermitAuthorityDto {
+  @ApiProperty({ format: 'uuid' })
+  organizationId: string;
+
+  @ApiProperty({ example: 'Budhanilkantha Municipality' })
+  name: string;
+
+  @ApiPropertyOptional({ enum: JurisdictionLevel, nullable: true })
+  level: JurisdictionLevel | null;
+
+  @ApiProperty({
+    enum: AuthorityResponsibility,
+    description:
+      'APPROVAL: must approve. NOTIFICATION: informed (e.g. ward office).',
+  })
+  responsibility: AuthorityResponsibility;
+
+  @ApiProperty({ enum: AuthorityDecision })
+  decision: AuthorityDecision;
+
+  @ApiPropertyOptional({ type: PermitUserDto, nullable: true })
+  decidedBy: PermitUserDto | null;
+
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  decidedAt: Date | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  comments: string | null;
 }
 
 export class PermitDto {
@@ -78,6 +114,13 @@ export class PermitDto {
 
   @ApiProperty()
   updatedAt: Date;
+
+  @ApiProperty({
+    type: [PermitAuthorityDto],
+    description:
+      'Offices responsible for the permit, worked out from its location when submitted (empty for drafts)',
+  })
+  authorities: PermitAuthorityDto[];
 
   @ApiPropertyOptional({
     type: [PermitGeometryDto],

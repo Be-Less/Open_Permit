@@ -27,6 +27,8 @@ import { ApprovalService } from './approval.service';
 import {
   ApproveDto,
   CancelDto,
+  CommentDto,
+  CreateCommentDto,
   DecisionDto,
   PermitHistoryDto,
   WorkflowResultDto,
@@ -151,5 +153,33 @@ export class ApprovalController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<PermitHistoryDto> {
     return this.approval.history(actor, id);
+  }
+
+  @Get('comments')
+  @ApiOperation({
+    summary: 'Coordination notes on the permit',
+    description:
+      'Readable by anyone who can see the permit, and by departments whose own permits clash with it.',
+  })
+  @ApiOkResponse({ type: [CommentDto] })
+  comments(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<CommentDto[]> {
+    return this.approval.comments(actor, id);
+  }
+
+  @Post('comments')
+  @ApiOperation({
+    summary:
+      'Write a coordination note (e.g. a ward or a department with clashing work responding)',
+  })
+  @ApiOkResponse({ type: CommentDto })
+  addComment(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateCommentDto,
+  ): Promise<CommentDto> {
+    return this.approval.addComment(actor, id, dto);
   }
 }

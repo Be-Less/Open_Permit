@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import {
+  AuthorityResponsibility,
   MembershipRole,
   NotificationType,
   Prisma,
@@ -159,18 +160,38 @@ export class PermitWorkflowService {
     });
 
     if (action === 'submit') {
-      await this.notifications.notify(tx, {
-        recipientIds: await this.notifications.usersWithRole(
-          tx,
-          MembershipRole.AUTHORITY,
-        ),
-        type: NotificationType.PERMIT_SUBMITTED,
-        title: `Permit ${permit.permitNumber} submitted for review`,
-        body:
-          `${permit.applicantOrganization.name} submitted "${permit.projectName}" on ` +
-          `${permit.roadName}, ${fromDbDate(permit.startDate)} to ${fromDbDate(permit.endDate)}.`,
-        payload,
+      // The offices the permit was routed to (by location) hear about it.
+      const routed = await tx.permitAuthority.findMany({
+        where: { permitId: permit.id },
+        select: { organizationId: true, responsibility: true },
       });
+      const where = `${permit.roadName}, ${fromDbDate(permit.startDate)} to ${fromDbDate(permit.endDate)}`;
+      for (const [responsibility, title, body] of [
+        [
+          AuthorityResponsibility.APPROVAL,
+          `Permit ${permit.permitNumber} needs your approval`,
+          `${permit.applicantOrganization.name} applied to dig in your area: "${permit.projectName}" on ${where}.`,
+        ],
+        [
+          AuthorityResponsibility.NOTIFICATION,
+          `Road work planned in your area: permit ${permit.permitNumber}`,
+          `${permit.applicantOrganization.name} applied for "${permit.projectName}" on ${where}. You can respond with a note on the permit.`,
+        ],
+      ] as const) {
+        await this.notifications.notify(tx, {
+          recipientIds: await this.notifications.membersOf(
+            tx,
+            routed
+              .filter((r) => r.responsibility === responsibility)
+              .map((r) => r.organizationId),
+            [MembershipRole.AUTHORITY],
+          ),
+          type: NotificationType.PERMIT_SUBMITTED,
+          title,
+          body,
+          payload,
+        });
+      }
     }
   }
 }

@@ -5,6 +5,7 @@ import {
   createMember,
   createOrganization,
   createPermitRecord,
+  routePermit,
 } from './setup/factories';
 import { createTestApp, TestApp } from './setup/test-app';
 import { truncateAll } from './setup/test-prisma';
@@ -512,6 +513,8 @@ describe('Permits (e2e)', () => {
         where: { id: permit.id },
         data: { status: PermitStatus.SUBMITTED },
       });
+      // As submission would: route it to the authority covering the area.
+      await routePermit(t.prisma, permit.id, PermitStatus.SUBMITTED);
       const res = await patch(applicant.user.id, {
         version: 1,
         projectName: 'Hijacked name',

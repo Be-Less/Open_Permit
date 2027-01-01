@@ -39,6 +39,32 @@ enum OrganizationType {
   @@map("organization_type")
 }
 
+// What kind of public body an AUTHORITY organization is. Decides its part
+// in approving work inside its boundary.
+enum JurisdictionLevel {
+  MUNICIPALITY // approves work on its roads (metropolitan / sub-metropolitan / municipality / rural municipality)
+  ROAD_AGENCY // approves work on the roads it manages (e.g. Department of Roads)
+  WARD // informed of work in the ward and can respond; does not approve
+
+  @@map("jurisdiction_level")
+}
+
+enum AuthorityResponsibility {
+  APPROVAL // must approve the permit
+  NOTIFICATION // is informed and may respond
+
+  @@map("authority_responsibility")
+}
+
+enum AuthorityDecision {
+  PENDING
+  APPROVED
+  REJECTED
+  MODIFICATION_REQUESTED
+
+  @@map("authority_decision")
+}
+
 enum UserStatus {
   PENDING
   ACTIVE
@@ -157,6 +183,7 @@ enum NotificationType {
   CONFLICT_DETECTED
   PROJECT_ASSIGNED
   PROJECT_PROGRESS_UPDATED
+  PERMIT_COMMENT
 
   @@map("notification_type")
 }
@@ -166,21 +193,31 @@ enum NotificationType {
 // ---------------------------------------------------------------------------
 
 model Organization {
-  id           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name         String           @db.VarChar(150)
-  code         String           @unique @db.VarChar(50)
-  type         OrganizationType
-  contactEmail String?          @map("contact_email") @db.VarChar(255)
-  contactPhone String?          @map("contact_phone") @db.VarChar(30)
-  isActive     Boolean          @default(true) @map("is_active")
-  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                   String                                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                 String                                      @db.VarChar(150)
+  code                 String                                      @unique @db.VarChar(50)
+  type                 OrganizationType
+  contactEmail         String?                                     @map("contact_email") @db.VarChar(255)
+  contactPhone         String?                                     @map("contact_phone") @db.VarChar(30)
+  isActive             Boolean                                     @default(true) @map("is_active")
+  // Authorities only: what they are, the area they cover, and (for a ward)
+  // the municipality it belongs to. The boundary is a MultiPolygon in WGS 84.
+  jurisdictionLevel    JurisdictionLevel?                          @map("jurisdiction_level")
+  parentOrganizationId String?                                     @map("parent_organization_id") @db.Uuid
+  jurisdictionGeom     Unsupported("geometry(MultiPolygon,4326)")? @map("jurisdiction_geom")
+  createdAt            DateTime                                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                                    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  parentOrganization Organization?            @relation("OrganizationParent", fields: [parentOrganizationId], references: [id], onDelete: Restrict)
+  childOrganizations Organization[]           @relation("OrganizationParent")
   memberships        OrganizationMembership[]
   permits            Permit[]
   projectAssignments ProjectAssignment[]
+  permitAuthorities  PermitAuthority[]
+  permitComments     PermitComment[]
 
   @@index([type])
+  @@index([jurisdictionGeom], map: "organizations_jurisdiction_geom_gist", type: Gist)
   @@map("organizations")
 }
 
@@ -204,6 +241,8 @@ model User {
   progressUpdates     ProjectProgressUpdate[]
   resolvedConflicts   Conflict[]
   notifications       Notification[]
+  authorityDecisions  PermitAuthority[]
+  permitComments      PermitComment[]
 
   @@map("users")
 }
@@ -266,6 +305,8 @@ model Permit {
   project               Project?
   conflictsAsA          Conflict[]            @relation("ConflictPermitA")
   conflictsAsB          Conflict[]            @relation("ConflictPermitB")
+  authorities           PermitAuthority[]
+  comments              PermitComment[]
 
   @@index([status])
   @@index([applicantOrganizationId, status])
@@ -328,6 +369,48 @@ model PermitReview {
 
   @@index([permitId, createdAt])
   @@map("permit_reviews")
+}
+
+// The public bodies responsible for a permit, worked out from where the work
+// is when it is submitted: every municipality / road agency whose area the
+// work touches must approve; wards are informed. Recomputed on resubmission.
+model PermitAuthority {
+  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  permitId       String                  @map("permit_id") @db.Uuid
+  organizationId String                  @map("organization_id") @db.Uuid
+  responsibility AuthorityResponsibility
+  decision       AuthorityDecision       @default(PENDING)
+  decidedById    String?                 @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime?               @map("decided_at") @db.Timestamptz(3)
+  comments       String?
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  permit       Permit       @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  decidedBy    User?        @relation(fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@unique([permitId, organizationId])
+  @@index([organizationId, responsibility])
+  @@map("permit_authorities")
+}
+
+// Coordination notes on a permit: responses from the ward, from departments
+// with clashing work, from reviewers and from the applicant.
+model PermitComment {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  permitId       String   @map("permit_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  authorId       String   @map("author_id") @db.Uuid
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  permit       Permit       @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([permitId, createdAt])
+  @@map("permit_comments")
 }
 
 // ---------------------------------------------------------------------------

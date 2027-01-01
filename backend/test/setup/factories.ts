@@ -1,4 +1,5 @@
 import {
+  JurisdictionLevel,
   MembershipStatus,
   OrganizationType,
   PermitStatus,
@@ -10,20 +11,84 @@ import { roleForOrganizationType } from '../../src/memberships/membership-rules'
 let counter = 0;
 const next = () => ++counter;
 
-export function createOrganization(
+/**
+ * A box around the whole test area (Kathmandu Valley and beyond). Test
+ * authorities cover it by default, so permits anywhere in the tests are
+ * routed to them unless a test gives authorities specific boundaries.
+ */
+export const TEST_AREA_WKT =
+  'POLYGON((84.0 26.5, 87.0 26.5, 87.0 28.5, 84.0 28.5, 84.0 26.5))';
+
+export async function createOrganization(
   prisma: PrismaClient,
   type: OrganizationType,
-  overrides: { name?: string; code?: string; isActive?: boolean } = {},
+  overrides: {
+    name?: string;
+    code?: string;
+    isActive?: boolean;
+    /** AUTHORITY only: defaults to a MUNICIPALITY covering TEST_AREA_WKT. */
+    jurisdiction?: {
+      level: JurisdictionLevel;
+      areaWkt?: string;
+      parentOrganizationId?: string;
+    } | null;
+  } = {},
 ) {
   const n = next();
-  return prisma.organization.create({
+  const jurisdiction =
+    type === OrganizationType.AUTHORITY && overrides.jurisdiction !== null
+      ? (overrides.jurisdiction ?? { level: JurisdictionLevel.MUNICIPALITY })
+      : null;
+  const organization = await prisma.organization.create({
     data: {
       name: overrides.name ?? `${type} Org ${n}`,
       code: overrides.code ?? `${type.slice(0, 4)}-${n}`,
       type,
       isActive: overrides.isActive ?? true,
+      jurisdictionLevel: jurisdiction?.level,
+      parentOrganizationId: jurisdiction?.parentOrganizationId,
     },
   });
+  if (jurisdiction) {
+    await prisma.$executeRaw`
+      UPDATE organizations
+      SET jurisdiction_geom = ST_Multi(ST_GeomFromText(${jurisdiction.areaWkt ?? TEST_AREA_WKT}, 4326))
+      WHERE id = ${organization.id}::uuid
+    `;
+  }
+  return organization;
+}
+
+/**
+ * Routes a permit created directly in the database the way submission
+ * would: every authority whose boundary covers its work is attached
+ * (municipalities / road agencies must approve, wards are informed). For
+ * permits already past review, the approvals are recorded as given.
+ */
+export async function routePermit(
+  prisma: PrismaClient,
+  permitId: string,
+  status: PermitStatus,
+) {
+  const approved: PermitStatus[] = [
+    PermitStatus.APPROVED,
+    PermitStatus.IN_PROGRESS,
+    PermitStatus.COMPLETED,
+  ];
+  const decided = approved.includes(status);
+  await prisma.$executeRaw`
+    INSERT INTO permit_authorities (permit_id, organization_id, responsibility, decision, decided_at, updated_at)
+    SELECT ${permitId}::uuid,
+           o.id,
+           CASE WHEN o.jurisdiction_level = 'WARD' THEN 'NOTIFICATION' ELSE 'APPROVAL' END::authority_responsibility,
+           CASE WHEN ${decided}::boolean AND o.jurisdiction_level <> 'WARD' THEN 'APPROVED' ELSE 'PENDING' END::authority_decision,
+           CASE WHEN ${decided}::boolean AND o.jurisdiction_level <> 'WARD' THEN now() END,
+           now()
+    FROM organizations o
+    WHERE o.type = 'AUTHORITY' AND o.is_active AND o.jurisdiction_geom IS NOT NULL
+      AND ST_Intersects(o.jurisdiction_geom,
+            (SELECT ST_Union(geom) FROM permit_geometries WHERE permit_id = ${permitId}::uuid))
+  `;
 }
 
 export function createUser(
@@ -109,6 +174,9 @@ export async function createPermitRecord(
     INSERT INTO permit_geometries (permit_id, position, geom)
     VALUES (${permit.id}::uuid, 0, ST_GeomFromText(${options.wkt ?? 'LINESTRING(85.324 27.7172, 85.325 27.7172)'}, 4326))
   `;
+  if (permit.status !== PermitStatus.DRAFT) {
+    await routePermit(prisma, permit.id, permit.status);
+  }
   return permit;
 }
 

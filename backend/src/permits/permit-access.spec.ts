@@ -1,4 +1,5 @@
 import {
+  AuthorityResponsibility,
   MembershipRole,
   OrganizationType,
   PermitStatus,
@@ -9,11 +10,17 @@ import {
   isApplicant,
   PermitAccessInfo,
   permitVisibilityWhere,
+  workflowActorsFor,
 } from './permit-access';
 
 const APPLICANT_ORG = 'org-applicant';
 const OTHER_UTILITY_ORG = 'org-other-utility';
 const CONTRACTOR_ORG = 'org-contractor';
+// The municipality the work is in (approves), its ward (informed), and a
+// municipality somewhere else.
+const MUNICIPALITY = 'org-budhanilkantha';
+const WARD = 'org-budhanilkantha-ward-3';
+const ELSEWHERE = 'org-lalitpur';
 
 const TYPE_FOR_ROLE: Record<MembershipRole, OrganizationType> = {
   ADMIN: OrganizationType.PLATFORM,
@@ -48,13 +55,29 @@ const permit = (
   status,
   applicantOrganizationId: APPLICANT_ORG,
   contractorOrganizationIds,
+  // Drafts have not been routed yet.
+  authorities:
+    status === PermitStatus.DRAFT
+      ? []
+      : [
+          {
+            organizationId: MUNICIPALITY,
+            responsibility: AuthorityResponsibility.APPROVAL,
+          },
+          {
+            organizationId: WARD,
+            responsibility: AuthorityResponsibility.NOTIFICATION,
+          },
+        ],
 });
 
 const users = {
   admin: user(MembershipRole.ADMIN),
   applicant: user(MembershipRole.UTILITY_PROVIDER, APPLICANT_ORG),
   otherUtility: user(MembershipRole.UTILITY_PROVIDER, OTHER_UTILITY_ORG),
-  authority: user(MembershipRole.AUTHORITY),
+  authority: user(MembershipRole.AUTHORITY, MUNICIPALITY),
+  ward: user(MembershipRole.AUTHORITY, WARD),
+  authorityElsewhere: user(MembershipRole.AUTHORITY, ELSEWHERE),
   contractor: user(MembershipRole.CONTRACTOR, CONTRACTOR_ORG),
   noMemberships: user(),
 };
@@ -65,7 +88,9 @@ describe('permit access', () => {
     ['admin', true, true],
     ['applicant', true, true],
     ['otherUtility', false, false],
-    ['authority', false, true],
+    ['authority', false, true], // the municipality the work is in
+    ['ward', false, true], // informed, so it can see it
+    ['authorityElsewhere', false, false], // not their area
     ['contractor', false, false],
     ['noMemberships', false, false],
   ] as const)(
@@ -93,6 +118,14 @@ describe('permit access', () => {
     ).toBe(false);
   });
 
+  it('only the approving office reviews; the ward and other areas do not', () => {
+    const submitted = permit(PermitStatus.SUBMITTED);
+    expect(workflowActorsFor(users.authority, submitted)).toEqual(['REVIEWER']);
+    expect(workflowActorsFor(users.ward, submitted)).toEqual([]);
+    expect(workflowActorsFor(users.authorityElsewhere, submitted)).toEqual([]);
+    expect(workflowActorsFor(users.admin, submitted)).toEqual(['ADMIN']);
+  });
+
   it('only UTILITY_PROVIDER members of the applicant organization are the applicant', () => {
     expect(isApplicant(users.applicant, APPLICANT_ORG)).toBe(true);
     expect(isApplicant(users.otherUtility, APPLICANT_ORG)).toBe(false);
@@ -113,9 +146,14 @@ describe('permit access', () => {
       });
     });
 
-    it('authorities see everything but drafts', () => {
+    it('authorities see submitted permits routed to their office', () => {
       expect(permitVisibilityWhere(users.authority)).toEqual({
-        OR: [{ status: { not: PermitStatus.DRAFT } }],
+        OR: [
+          {
+            status: { not: PermitStatus.DRAFT },
+            authorities: { some: { organizationId: { in: [MUNICIPALITY] } } },
+          },
+        ],
       });
     });
 

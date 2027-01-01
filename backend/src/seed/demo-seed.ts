@@ -1,5 +1,9 @@
 import { INestApplicationContext } from '@nestjs/common';
-import { OrganizationType, WorkType } from '../generated/prisma/client';
+import {
+  JurisdictionLevel,
+  OrganizationType,
+  WorkType,
+} from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminBootstrapService } from '../auth/admin-bootstrap.service';
 import { AuthUser } from '../auth/auth-user';
@@ -8,6 +12,7 @@ import { AuthService } from '../auth/auth.service';
 import { ApprovalService } from '../approval/approval.service';
 import { Clock } from '../common/clock/clock.service';
 import { runAsActor } from '../common/request-context/request-context';
+import { JurisdictionsService } from '../jurisdictions/jurisdictions.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { OrganizationsService } from '../organizations/organizations.service';
 import { PermitsService } from '../permits/permits.service';
@@ -29,25 +34,52 @@ export interface DemoSummary {
   conflicts: number;
 }
 
-/** A straight line at a fixed latitude, or a north-south line at a fixed longitude. */
 const line = (...points: [number, number][]): WorkGeometry => ({
   type: 'LineString',
   coordinates: points,
 });
 
-// Around Baneshwor / Tinkune on the Kathmandu Ring Road. 1 m of latitude is
-// about 0.000009 degrees here.
-const RING_ROAD = line([85.34, 27.69], [85.345, 27.69]); // ~490 m east-west
-const FIBRE_CROSSING = line([85.3425, 27.689], [85.3425, 27.691]); // crosses it
-const CABLE_PARALLEL = line([85.3405, 27.690027], [85.3445, 27.690027]); // ~3 m north
-const NEW_BANESHWOR = line([85.335, 27.6965], [85.338, 27.6965]);
-const TINKUNE = line([85.347, 27.686], [85.349, 27.686]);
-const KOTESHWOR_DRAFT = line([85.35, 27.679], [85.352, 27.6795]);
+/**
+ * APPROXIMATE boundaries for the demonstration only: simple boxes in roughly
+ * the right places in the Kathmandu Valley. Real deployments must load the
+ * official boundaries (Survey Department / OpenStreetMap) through
+ * PUT /organizations/:id/jurisdiction.
+ */
+const box = (w: number, s: number, e: number, n: number): WorkGeometry => ({
+  type: 'Polygon',
+  coordinates: [
+    [
+      [w, s],
+      [e, s],
+      [e, n],
+      [w, n],
+      [w, s],
+    ],
+  ],
+});
+const AREA = {
+  budhanilkantha: box(85.345, 27.755, 85.395, 27.8),
+  ward3: box(85.355, 27.765, 85.375, 27.78),
+  tokha: box(85.3, 27.745, 85.345, 27.8),
+  kathmandu: box(85.28, 27.67, 85.37, 27.745),
+};
+
+// Work sites (1 m of latitude is about 0.000009 degrees here).
+const SITE = {
+  waterPipeline: line([85.358, 27.77], [85.368, 27.77]), // Budhanilkantha, ward 3, ~1 km
+  fibreCrossing: line([85.363, 27.768], [85.363, 27.772]), // crosses it
+  cableParallel: line([85.3585, 27.770027], [85.3675, 27.770027]), // ~3 m north of it
+  pipelineToTokha: line([85.338, 27.785], [85.352, 27.785]), // crosses into Tokha
+  kathmanduConnections: line([85.32, 27.7], [85.323, 27.7]),
+  kathmanduStreetLights: line([85.33, 27.705], [85.332, 27.705]),
+  draftValveChamber: line([85.37, 27.79], [85.373, 27.79]),
+};
 
 /**
- * Fills an empty database with a realistic demonstration: organizations,
- * users of every role, and permits at different stages, some of which
- * conflict. Everything goes through the real services, so audit trails,
+ * Fills an empty database with a realistic demonstration set in the
+ * Kathmandu Valley: municipalities with (approximate) boundaries, a ward,
+ * utilities, a contractor, and permits at every stage, some of which clash.
+ * Everything goes through the real services, so routing, audit trails,
  * status history, conflicts and notifications are exactly what real use
  * would produce.
  */
@@ -67,6 +99,7 @@ export async function seedDemoData(
   const auth = app.get(AuthService);
   const memberships = app.get(MembershipsService);
   const organizations = app.get(OrganizationsService);
+  const jurisdictions = app.get(JurisdictionsService);
   const permits = app.get(PermitsService);
   const approval = app.get(ApprovalService);
   const projects = app.get(ProjectsService);
@@ -81,7 +114,7 @@ export async function seedDemoData(
   const as = <T>(user: AuthUser, work: () => Promise<T>) =>
     runAsActor(user, work, 'openpermit-demo-seed');
 
-  // --- administrator and organizations ---------------------------------------
+  // --- administrator, organizations and boundaries ----------------------------
   const adminUser = await app.get(AdminBootstrapService).createAdmin({
     email: 'admin@openpermit.demo',
     name: 'Asha Admin',
@@ -89,34 +122,71 @@ export async function seedDemoData(
   });
   const admin = await load(adminUser.id);
 
-  const org = await as(admin, async () => ({
-    water: await organizations.create({
-      name: 'Kathmandu Upatyaka Khanepani Limited',
-      code: 'KUKL',
-      type: OrganizationType.UTILITY_PROVIDER,
-      contactEmail: 'permits@kukl.demo',
-    }),
-    telecom: await organizations.create({
-      name: 'Nepal Telecom',
-      code: 'NTC',
-      type: OrganizationType.UTILITY_PROVIDER,
-    }),
-    electricity: await organizations.create({
-      name: 'Nepal Electricity Authority',
-      code: 'NEA',
-      type: OrganizationType.UTILITY_PROVIDER,
-    }),
-    city: await organizations.create({
-      name: 'Kathmandu Metropolitan City',
-      code: 'KMC',
-      type: OrganizationType.AUTHORITY,
-    }),
-    builders: await organizations.create({
-      name: 'Himal Builders Pvt. Ltd.',
-      code: 'HIMAL',
-      type: OrganizationType.CONTRACTOR,
-    }),
-  }));
+  const org = await as(admin, async () => {
+    const create = (name: string, code: string, type: OrganizationType) =>
+      organizations.create({ name, code, type });
+    const created = {
+      water: await create(
+        'Kathmandu Upatyaka Khanepani Limited',
+        'KUKL',
+        OrganizationType.UTILITY_PROVIDER,
+      ),
+      telecom: await create(
+        'Nepal Telecom',
+        'NTC',
+        OrganizationType.UTILITY_PROVIDER,
+      ),
+      electricity: await create(
+        'Nepal Electricity Authority',
+        'NEA',
+        OrganizationType.UTILITY_PROVIDER,
+      ),
+      budhanilkantha: await create(
+        'Budhanilkantha Municipality',
+        'BUDHANILKANTHA',
+        OrganizationType.AUTHORITY,
+      ),
+      ward3: await create(
+        'Budhanilkantha Municipality, Ward No. 3',
+        'BUDHANILKANTHA-W3',
+        OrganizationType.AUTHORITY,
+      ),
+      tokha: await create(
+        'Tokha Municipality',
+        'TOKHA',
+        OrganizationType.AUTHORITY,
+      ),
+      kathmandu: await create(
+        'Kathmandu Metropolitan City',
+        'KMC',
+        OrganizationType.AUTHORITY,
+      ),
+      builders: await create(
+        'Himal Builders Pvt. Ltd.',
+        'HIMAL',
+        OrganizationType.CONTRACTOR,
+      ),
+    };
+    const { MUNICIPALITY, WARD } = JurisdictionLevel;
+    await jurisdictions.setJurisdiction(created.budhanilkantha.id, {
+      level: MUNICIPALITY,
+      area: AREA.budhanilkantha,
+    });
+    await jurisdictions.setJurisdiction(created.tokha.id, {
+      level: MUNICIPALITY,
+      area: AREA.tokha,
+    });
+    await jurisdictions.setJurisdiction(created.kathmandu.id, {
+      level: MUNICIPALITY,
+      area: AREA.kathmandu,
+    });
+    await jurisdictions.setJurisdiction(created.ward3.id, {
+      level: WARD,
+      area: AREA.ward3,
+      parentOrganizationId: created.budhanilkantha.id,
+    });
+    return created;
+  });
 
   // --- users: registered, then approved by the administrator -----------------
   async function registerAndApprove(
@@ -154,10 +224,27 @@ export async function seedDemoData(
     'electricity@openpermit.demo',
     org.electricity.id,
   );
-  const reviewer = await registerAndApprove(
+  const budhanilkantha = await registerAndApprove(
     'Hari Karki',
-    'reviewer@openpermit.demo',
-    org.city.id,
+    'budhanilkantha@openpermit.demo',
+    org.budhanilkantha.id,
+  );
+  const ward3 = await registerAndApprove(
+    'Maya Tamang',
+    'ward3@openpermit.demo',
+    org.ward3.id,
+  );
+  // Tokha's reviewer decides nothing in the demo: approving the pipeline
+  // into Tokha is left for whoever tries it.
+  await registerAndApprove(
+    'Suresh Adhikari',
+    'tokha@openpermit.demo',
+    org.tokha.id,
+  );
+  const kathmandu = await registerAndApprove(
+    'Anita Shrestha',
+    'kathmandu@openpermit.demo',
+    org.kathmandu.id,
   );
   const contractor = await registerAndApprove(
     'Bikash Tamang',
@@ -178,6 +265,7 @@ export async function seedDemoData(
     projectName: string,
     workType: WorkType,
     roadName: string,
+    municipality: string,
     geometry: WorkGeometry,
     startDate: string,
     endDate: string,
@@ -187,116 +275,157 @@ export async function seedDemoData(
         projectName,
         workType,
         roadName,
-        municipality: 'Kathmandu Metropolitan City',
+        municipality,
         startDate,
         endDate,
         geometries: [{ geometry }],
       }),
     );
 
-  // Three utilities planning work on the same stretch in the same weeks:
-  // the situation OpenPermit exists to catch.
-  const waterMain = await newPermit(
+  // Khanepani's pipeline in Budhanilkantha: the municipality approves, ward 3
+  // is informed. Nepal Telecom and NEA plan work on the same road at the same
+  // time, which OpenPermit flags.
+  const pipeline = await newPermit(
     water,
-    'Ring Road water main replacement',
+    'Drinking water pipeline, Budhanilkantha',
     WorkType.WATER_SUPPLY,
-    'Ring Road (Baneshwor - Tinkune)',
-    RING_ROAD,
+    'Budhanilkantha Road (near Narayanthan)',
+    'Budhanilkantha Municipality',
+    SITE.waterPipeline,
     inDays(7),
     inDays(21),
   );
-  await as(water, () => approval.submit(water, waterMain.id));
+  await as(water, () => approval.submit(water, pipeline.id));
 
   const fibre = await newPermit(
     telecom,
-    'Fibre duct crossing at Baneshwor',
+    'Fibre duct crossing',
     WorkType.TELECOM,
-    'Ring Road (Baneshwor)',
-    FIBRE_CROSSING,
+    'Budhanilkantha Road (near Narayanthan)',
+    'Budhanilkantha Municipality',
+    SITE.fibreCrossing,
     inDays(10),
     inDays(25),
   );
   await as(telecom, () => approval.submit(telecom, fibre.id));
+  // The other department responds on the water permit.
+  await as(telecom, () =>
+    approval.addComment(telecom, pipeline.id, {
+      body: 'Nepal Telecom can lay its fibre duct in the open water trench. Please share the excavation dates.',
+    }),
+  );
 
   const cable = await newPermit(
     electricity,
     'Underground 11 kV cable',
     WorkType.ELECTRICITY,
-    'Ring Road (Baneshwor - Tinkune)',
-    CABLE_PARALLEL,
+    'Budhanilkantha Road (near Narayanthan)',
+    'Budhanilkantha Municipality',
+    SITE.cableParallel,
     inDays(14),
     inDays(30),
   );
   await as(electricity, () => approval.submit(electricity, cable.id));
-  await as(reviewer, () => approval.startReview(reviewer, waterMain.id));
+  await as(budhanilkantha, () =>
+    approval.startReview(budhanilkantha, pipeline.id),
+  );
+  await as(ward3, () =>
+    approval.addComment(ward3, pipeline.id, {
+      body: 'Ward 3: please keep the school entrance open between 9 and 10 am.',
+    }),
+  );
 
-  // Approved and under way, with a contractor reporting progress.
-  const inProgress = await newPermit(
+  // A pipeline crossing from Budhanilkantha into Tokha: both municipalities
+  // must approve. Budhanilkantha has; Tokha has not yet.
+  const toTokha = await newPermit(
+    water,
+    'Pipeline extension to Tokha',
+    WorkType.WATER_SUPPLY,
+    'Tokha - Budhanilkantha link road',
+    'Budhanilkantha / Tokha',
+    SITE.pipelineToTokha,
+    inDays(20),
+    inDays(35),
+  );
+  await as(water, () => approval.submit(water, toTokha.id));
+  await as(budhanilkantha, () =>
+    approval.startReview(budhanilkantha, toTokha.id),
+  );
+  await as(budhanilkantha, () =>
+    approval.approve(budhanilkantha, toTokha.id, {
+      comments: 'Approved for the Budhanilkantha section.',
+    }),
+  );
+
+  // Approved and under way in Kathmandu, with a contractor reporting progress.
+  const connections = await newPermit(
     water,
     'New Baneshwor service connections',
     WorkType.WATER_SUPPLY,
     'New Baneshwor Road',
-    NEW_BANESHWOR,
+    'Kathmandu Metropolitan City',
+    SITE.kathmanduConnections,
     today,
     inDays(14),
   );
-  await as(water, () => approval.submit(water, inProgress.id));
-  await as(reviewer, () => approval.startReview(reviewer, inProgress.id));
-  await as(reviewer, () =>
-    approval.approve(reviewer, inProgress.id, {
+  await as(water, () => approval.submit(water, connections.id));
+  await as(kathmandu, () => approval.startReview(kathmandu, connections.id));
+  await as(kathmandu, () =>
+    approval.approve(kathmandu, connections.id, {
       conditions: 'Work between 20:00 and 06:00 only. Keep one lane open.',
     }),
   );
-  const inProgressProject = await prisma.project.findUniqueOrThrow({
-    where: { permitId: inProgress.id },
+  const connectionsProject = await prisma.project.findUniqueOrThrow({
+    where: { permitId: connections.id },
   });
   await as(water, () =>
-    projects.assignContractor(water, inProgressProject.id, {
+    projects.assignContractor(water, connectionsProject.id, {
       contractorOrganizationId: org.builders.id,
     }),
   );
   await as(contractor, () =>
-    projects.startWork(contractor, inProgressProject.id, {}),
+    projects.startWork(contractor, connectionsProject.id, {}),
   );
   await as(contractor, () =>
-    projects.updateProgress(contractor, inProgressProject.id, {
+    projects.updateProgress(contractor, connectionsProject.id, {
       progressPercent: 40,
       note: 'Trench open on the north side; 12 of 30 connections done.',
     }),
   );
 
-  // A finished job with verified road restoration.
-  const finished = await newPermit(
+  // A finished job in Kathmandu with verified road restoration.
+  const streetLights = await newPermit(
     electricity,
-    'Tinkune street light cabling',
+    'Street light cabling',
     WorkType.ELECTRICITY,
     'Tinkune Chowk',
-    TINKUNE,
+    'Kathmandu Metropolitan City',
+    SITE.kathmanduStreetLights,
     today,
     inDays(5),
   );
-  await as(electricity, () => approval.submit(electricity, finished.id));
-  await as(reviewer, () => approval.startReview(reviewer, finished.id));
-  await as(reviewer, () => approval.approve(reviewer, finished.id, {}));
-  const finishedProject = await prisma.project.findUniqueOrThrow({
-    where: { permitId: finished.id },
+  await as(electricity, () => approval.submit(electricity, streetLights.id));
+  await as(kathmandu, () => approval.startReview(kathmandu, streetLights.id));
+  await as(kathmandu, () => approval.approve(kathmandu, streetLights.id, {}));
+  const lightsProject = await prisma.project.findUniqueOrThrow({
+    where: { permitId: streetLights.id },
   });
   await as(electricity, () =>
-    projects.assignContractor(electricity, finishedProject.id, {
+    projects.assignContractor(electricity, lightsProject.id, {
       contractorOrganizationId: org.builders.id,
     }),
   );
   await as(contractor, () =>
-    projects.startWork(contractor, finishedProject.id, {}),
+    projects.startWork(contractor, lightsProject.id, {}),
   );
   await as(contractor, () =>
-    projects.complete(contractor, finishedProject.id, {
+    projects.complete(contractor, lightsProject.id, {
       restorationCompletedAt: today,
       restorationNotes: 'Cable trench backfilled and footpath tiles relaid.',
     }),
   );
-  await as(reviewer, () =>
-    projects.verifyRestoration(reviewer, finishedProject.id, {
+  await as(kathmandu, () =>
+    projects.verifyRestoration(kathmandu, lightsProject.id, {
       notes: 'Inspected: footpath level and complete.',
     }),
   );
@@ -304,10 +433,11 @@ export async function seedDemoData(
   // A draft that has not been sent yet.
   await newPermit(
     water,
-    'Koteshwor valve chamber upgrade',
+    'Valve chamber upgrade',
     WorkType.WATER_SUPPLY,
-    'Koteshwor - Jadibuti Road',
-    KOTESHWOR_DRAFT,
+    'Budhanilkantha Temple Road',
+    'Budhanilkantha Municipality',
+    SITE.draftValveChamber,
     inDays(30),
     inDays(40),
   );
@@ -321,40 +451,58 @@ export async function seedDemoData(
     password,
     accounts: [
       {
-        email: 'admin@openpermit.demo',
-        role: 'ADMIN',
-        organization: 'OpenPermit Platform',
-        note: 'Approve join requests, manage organizations',
-      },
-      {
         email: 'water@openpermit.demo',
-        role: 'UTILITY_PROVIDER',
-        organization: 'KUKL (water)',
-        note: 'Has permits in every stage',
+        role: 'Utility',
+        organization: 'KUKL (Khanepani)',
+        note: 'Applies for pipelines; one clashes with other work',
       },
       {
         email: 'telecom@openpermit.demo',
-        role: 'UTILITY_PROVIDER',
+        role: 'Utility',
         organization: 'Nepal Telecom',
-        note: 'Fibre permit that conflicts with the water main',
+        note: 'Working at the same spot; has responded',
       },
       {
         email: 'electricity@openpermit.demo',
-        role: 'UTILITY_PROVIDER',
+        role: 'Utility',
         organization: 'Nepal Electricity Authority',
-        note: 'Cable running 3 m from the water main',
+        note: 'Cable 3 m from the water pipeline',
       },
       {
-        email: 'reviewer@openpermit.demo',
-        role: 'AUTHORITY',
+        email: 'budhanilkantha@openpermit.demo',
+        role: 'Municipality',
+        organization: 'Budhanilkantha Municipality',
+        note: 'Approves work in Budhanilkantha',
+      },
+      {
+        email: 'ward3@openpermit.demo',
+        role: 'Ward office',
+        organization: 'Budhanilkantha Ward No. 3',
+        note: 'Informed; can respond, cannot approve',
+      },
+      {
+        email: 'tokha@openpermit.demo',
+        role: 'Municipality',
+        organization: 'Tokha Municipality',
+        note: 'Must also approve the pipeline into Tokha',
+      },
+      {
+        email: 'kathmandu@openpermit.demo',
+        role: 'Municipality',
         organization: 'Kathmandu Metropolitan City',
-        note: 'Review and approve permits',
+        note: 'Approved jobs under way in Kathmandu',
       },
       {
         email: 'contractor@openpermit.demo',
-        role: 'CONTRACTOR',
+        role: 'Contractor',
         organization: 'Himal Builders',
         note: 'Reports progress on assigned jobs',
+      },
+      {
+        email: 'admin@openpermit.demo',
+        role: 'Administrator',
+        organization: 'OpenPermit',
+        note: 'Approves new users, manages offices and boundaries',
       },
       {
         email: 'newcomer@openpermit.demo',

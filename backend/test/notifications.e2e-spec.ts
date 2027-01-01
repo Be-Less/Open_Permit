@@ -132,7 +132,7 @@ describe('Notifications (e2e)', () => {
       expect(await inbox(authority.user.id)).toEqual([
         expect.objectContaining({
           type: 'PERMIT_SUBMITTED',
-          title: `Permit ${permit.permitNumber} submitted for review`,
+          title: `Permit ${permit.permitNumber} needs your approval`,
           payload: expect.objectContaining({ permitId: permit.id }),
         }),
       ]);

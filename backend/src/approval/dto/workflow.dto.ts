@@ -160,3 +160,45 @@ export class PermitHistoryDto {
   @ApiProperty({ type: [ReviewDto], description: 'Oldest first' })
   reviews: ReviewDto[];
 }
+
+class NoteAuthorDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  name: string;
+}
+
+export class CommentDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  body: string;
+
+  @ApiProperty()
+  createdAt: Date;
+
+  @ApiProperty({ type: NoteAuthorDto })
+  author: NoteAuthorDto;
+
+  @ApiProperty({
+    type: NoteAuthorDto,
+    description: 'The organization the author wrote for',
+  })
+  organization: NoteAuthorDto;
+}
+
+export class CreateCommentDto {
+  @ApiProperty({
+    minLength: 2,
+    maxLength: 2000,
+    example:
+      'Nepal Telecom agrees to lay its duct in the open water trench on 10-12 Magh.',
+  })
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(2000)
+  body: string;
+}

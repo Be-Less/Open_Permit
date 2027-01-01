@@ -23,7 +23,9 @@ export const USER_DETAIL_SELECT = {
       role: true,
       status: true,
       isPrimary: true,
-      organization: { select: { name: true, code: true, type: true } },
+      organization: {
+        select: { name: true, code: true, type: true, jurisdictionLevel: true },
+      },
     },
     orderBy: { createdAt: 'asc' },
   },

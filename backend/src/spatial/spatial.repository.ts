@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client';
+import { JurisdictionLevel, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { Bbox } from './bbox';
 import { WorkGeometry } from './work-geometry';
@@ -63,6 +63,18 @@ export interface NearbyPermit {
   sharedAreaSqMeters: number;
   /** The intersection, or the shortest line between the sites if they do not touch. */
   location: WorkGeometry | Record<string, unknown>;
+}
+
+export interface CoveringAuthority {
+  organizationId: string;
+  name: string;
+  level: JurisdictionLevel;
+  parentOrganizationId: string | null;
+}
+
+export interface JurisdictionArea extends CoveringAuthority {
+  code: string;
+  area: Record<string, unknown>;
 }
 
 type Db = Prisma.TransactionClient;
@@ -338,6 +350,94 @@ export class SpatialRepository {
       WHERE id = ANY(${conflictIds}::uuid[]) AND intersection_geom IS NOT NULL
     `;
     return new Map(rows.map((row) => [row.id, row.location]));
+  }
+
+  /**
+   * Active authorities whose jurisdiction boundary the work touches. The
+   * subject is a stored permit or a set of planned geometries.
+   */
+  async authoritiesCovering(
+    subject: ConflictSubject,
+    db: Db = this.prisma,
+  ): Promise<CoveringAuthority[]> {
+    const work =
+      'permitId' in subject
+        ? Prisma.sql`
+            SELECT ST_Union(geom) AS g
+            FROM permit_geometries
+            WHERE permit_id = ${subject.permitId}::uuid`
+        : Prisma.sql`
+            SELECT ST_Union(ST_SetSRID(ST_GeomFromGeoJSON(doc), 4326)) AS g
+            FROM jsonb_array_elements(${JSON.stringify(subject.geometries)}::jsonb) AS t(doc)`;
+
+    const rows = await db.$queryRaw<
+      {
+        id: string;
+        name: string;
+        jurisdiction_level: JurisdictionLevel;
+        parent_organization_id: string | null;
+      }[]
+    >`
+      WITH work AS (${work})
+      SELECT o.id, o.name, o.jurisdiction_level, o.parent_organization_id
+      FROM organizations o CROSS JOIN work w
+      WHERE o.type = 'AUTHORITY'
+        AND o.is_active
+        AND o.jurisdiction_geom IS NOT NULL
+        AND w.g IS NOT NULL
+        AND ST_Intersects(o.jurisdiction_geom, w.g)
+      ORDER BY o.jurisdiction_level, o.name
+    `;
+    return rows.map((row) => ({
+      organizationId: row.id,
+      name: row.name,
+      level: row.jurisdiction_level,
+      parentOrganizationId: row.parent_organization_id,
+    }));
+  }
+
+  /** Stores (or clears) an authority's boundary, always as a MultiPolygon. */
+  async setJurisdictionArea(
+    tx: Db,
+    organizationId: string,
+    area: WorkGeometry | null,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      UPDATE organizations
+      SET jurisdiction_geom = CASE
+            WHEN ${area === null}::boolean THEN NULL
+            ELSE ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${area === null ? null : JSON.stringify(area)}), 4326))
+          END
+      WHERE id = ${organizationId}::uuid
+    `;
+  }
+
+  /** Boundaries of all active authorities that have one (for maps). */
+  async jurisdictionAreas(db: Db = this.prisma): Promise<JurisdictionArea[]> {
+    const rows = await db.$queryRaw<
+      {
+        id: string;
+        name: string;
+        code: string;
+        jurisdiction_level: JurisdictionLevel;
+        parent_organization_id: string | null;
+        area: Record<string, unknown>;
+      }[]
+    >`
+      SELECT id, name, code, jurisdiction_level, parent_organization_id,
+             ST_AsGeoJSON(jurisdiction_geom, 6)::json AS area
+      FROM organizations
+      WHERE type = 'AUTHORITY' AND is_active AND jurisdiction_geom IS NOT NULL
+      ORDER BY jurisdiction_level, name
+    `;
+    return rows.map((row) => ({
+      organizationId: row.id,
+      name: row.name,
+      code: row.code,
+      level: row.jurisdiction_level,
+      parentOrganizationId: row.parent_organization_id,
+      area: row.area,
+    }));
   }
 
   /** Permits with at least one geometry intersecting the box (uses the GIST index). */

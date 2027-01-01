@@ -47,6 +47,18 @@ const PERMIT_INCLUDE = {
   project: {
     select: { assignments: { select: { contractorOrganizationId: true } } },
   },
+  authorities: {
+    select: {
+      organizationId: true,
+      responsibility: true,
+      decision: true,
+      decidedAt: true,
+      comments: true,
+      organization: { select: { name: true, jurisdictionLevel: true } },
+      decidedBy: { select: { id: true, name: true } },
+    },
+    orderBy: [{ responsibility: 'asc' }, { createdAt: 'asc' }],
+  },
 } satisfies Prisma.PermitInclude;
 
 export type PermitRecord = Prisma.PermitGetPayload<{
@@ -59,6 +71,10 @@ export function accessInfo(permit: PermitRecord): PermitAccessInfo {
     applicantOrganizationId: permit.applicantOrganizationId,
     contractorOrganizationIds:
       permit.project?.assignments.map((a) => a.contractorOrganizationId) ?? [],
+    authorities: permit.authorities.map((a) => ({
+      organizationId: a.organizationId,
+      responsibility: a.responsibility,
+    })),
   };
 }
 
@@ -418,6 +434,16 @@ export class PermitsService {
       createdBy: permit.createdBy,
       createdAt: permit.createdAt,
       updatedAt: permit.updatedAt,
+      authorities: permit.authorities.map((a) => ({
+        organizationId: a.organizationId,
+        name: a.organization.name,
+        level: a.organization.jurisdictionLevel,
+        responsibility: a.responsibility,
+        decision: a.decision,
+        decidedBy: a.decidedBy,
+        decidedAt: a.decidedAt,
+        comments: a.comments,
+      })),
     };
     if (geometries) {
       dto.geometries = geometries.map(({ permitId: _permitId, ...g }) => g);

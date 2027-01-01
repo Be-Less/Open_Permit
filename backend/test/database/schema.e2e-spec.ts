@@ -108,6 +108,7 @@ describe('Database schema (PostGIS)', () => {
 
     expect(indexes.map((i) => i.indexname)).toEqual([
       'conflicts_intersection_geom_gist',
+      'organizations_jurisdiction_geom_gist',
       'permit_geometries_geog_gist',
       'permit_geometries_geom_gist',
     ]);

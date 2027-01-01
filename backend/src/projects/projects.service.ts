@@ -58,6 +58,7 @@ const PROJECT_INCLUDE = {
       endDate: true,
       applicantOrganizationId: true,
       applicantOrganization: { select: { id: true, name: true } },
+      authorities: { select: { organizationId: true, responsibility: true } },
     },
   },
   assignments: {
@@ -94,6 +95,7 @@ function accessInfoOf(project: ProjectRecord): PermitAccessInfo {
     contractorOrganizationIds: project.assignments.map(
       (a) => a.contractorOrganizationId,
     ),
+    authorities: project.permit.authorities,
   };
 }
 
