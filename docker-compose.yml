@@ -1,0 +1,21 @@
+services:
+
+  postgres:
+    image: postgis/postgis:17-3.5
+    platform: linux/amd64
+    container_name: openpermit-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: openpermit
+      POSTGRES_PASSWORD: openpermit_dev
+      POSTGRES_DB: openpermit
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:
