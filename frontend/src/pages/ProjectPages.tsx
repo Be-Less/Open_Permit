@@ -100,8 +100,8 @@ export function ProjectDetailPage() {
 
   return (
     <>
-      <p>
-        <Link to="/projects">← All road work</Link>
+      <p className="breadcrumb">
+        <Link to="/">Home</Link> › <Link to="/projects">Road work</Link> › {p.permit.permitNumber}
       </p>
       {message && <Notice tone="success">{message}</Notice>}
       <div className="page-head">

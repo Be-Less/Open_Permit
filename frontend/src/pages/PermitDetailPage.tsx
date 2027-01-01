@@ -11,6 +11,7 @@ import type {
   WorkflowAction,
 } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import { approvers, myPendingOffices, NotesSection, OfficesPanel, waitingFor } from '../components/Approvals';
 import { ShapesMap } from '../components/Maps';
 import {
   ActionForm,
@@ -52,7 +53,7 @@ const ROUTE_FOR: Partial<Record<WorkflowAction, string>> = {
 
 export function PermitDetailPage() {
   const { id } = useParams() as { id: string };
-  const { has } = useAuth();
+  const { has, activeMemberships } = useAuth();
   const navigate = useNavigate();
   const flash = (useLocation().state as { message?: string } | null)?.message;
 
@@ -87,18 +88,44 @@ export function PermitDetailPage() {
   const p = permit.data;
 
   const openCritical = (conflicts.data ?? []).filter((c) => c.severity === 'CRITICAL' && c.status === 'OPEN');
-  const actions = (p.availableActions ?? []).filter((a) => ROUTE_FOR[a]);
-  const canEdit = actions.includes('submit');
+  const available = (p.availableActions ?? []).filter((a) => ROUTE_FOR[a]);
+  const canEdit = available.includes('submit');
+  const waiting = waitingFor(p);
+  const isReviewer = available.includes('startReview') || available.includes('approve');
+  const myOfficesPending = myPendingOffices(p, activeMemberships);
+  // Only the office(s) that approve this permit handle its clashes; a ward
+  // office or an authority elsewhere may only look.
+  const myAuthorityOffices = activeMemberships.filter((m) => m.role === 'AUTHORITY').map((m) => m.organizationId);
+  const approvesThis = has('ADMIN') || approvers(p).some((a) => myAuthorityOffices.includes(a.organizationId));
+  // Reviewers decide directly: "start reviewing" happens automatically first.
+  // Once their office has decided, they have nothing more to do here.
+  const REVIEW_DECISIONS: WorkflowAction[] = ['approve', 'requestModification', 'reject'];
+  const actions: WorkflowAction[] = isReviewer
+    ? myOfficesPending.length > 0 || has('ADMIN')
+      ? [...REVIEW_DECISIONS, ...available.filter((a) => a === 'cancel')]
+      : available.filter((a) => a === 'cancel')
+    : available;
 
   async function run(action: WorkflowAction, body: object = {}) {
+    if (REVIEW_DECISIONS.includes(action) && p.status === 'SUBMITTED') {
+      await post(`/permits/${id}/start-review`);
+    }
     await post(`/permits/${id}/${ROUTE_FOR[action]}`, body);
     reloadAll(`Done: ${ACTION[action].toLowerCase()}.`);
   }
 
+  // Plain words on what the application is waiting for.
+  const statusHelp =
+    (p.status === 'SUBMITTED' || p.status === 'UNDER_REVIEW') && waiting.length > 0
+      ? approvers(p).some((a) => a.decision === 'APPROVED')
+        ? `Approved by ${approvers(p).filter((a) => a.decision === 'APPROVED').map((a) => a.name).join(', ')}. Still waiting for ${waiting.join(' and ')}.`
+        : `Waiting for ${waiting.join(' and ')} to review it.`
+      : STATUS[p.status].help;
+
   return (
     <>
-      <p>
-        <Link to="/permits">← All permits</Link>
+      <p className="breadcrumb">
+        <Link to="/">Home</Link> › <Link to="/permits">Applications</Link> › {p.permitNumber}
       </p>
       {message && <Notice tone="success">{message}</Notice>}
 
@@ -111,7 +138,10 @@ export function PermitDetailPage() {
         </div>
         <StatusBadge status={p.status} />
       </div>
-      <Notice>{STATUS[p.status].help}</Notice>
+      <Notice>{statusHelp}</Notice>
+      {isReviewer && myOfficesPending.length === 0 && !has('ADMIN') && waiting.length > 0 && (
+        <Notice tone="success">Your office has recorded its decision. Still waiting for {waiting.join(' and ')}.</Notice>
+      )}
 
       {(actions.length > 0 || canEdit || project.data) && (
         <section className="card">
@@ -249,12 +279,19 @@ export function PermitDetailPage() {
         </section>
       </div>
 
+      <section className="card">
+        <h2>Who decides</h2>
+        <OfficesPanel permit={p} />
+      </section>
+
       <ConflictsSection
         conflicts={conflicts.data ?? []}
-        canManage={has('AUTHORITY') || has('ADMIN')}
+        canManage={approvesThis}
         onChanged={() => reloadAll('Clash updated.')}
         onOpenPermit={(otherId) => navigate(`/permits/${otherId}`)}
       />
+
+      {p.status !== 'DRAFT' && <NotesSection permitId={id} />}
 
       <section className="card">
         <h2>History</h2>
@@ -296,6 +333,7 @@ function ConflictsSection({
   onOpenPermit: (id: string) => void;
 }) {
   const [editing, setEditing] = useState<{ id: string; status: ConflictStatus } | null>(null);
+  const [talkingTo, setTalkingTo] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -370,6 +408,24 @@ function ConflictsSection({
                         </button>
                       </div>
                     </form>
+                  )}
+
+                  {!canManage && c.otherPermit && (
+                    <div className="row wrap">
+                      <button
+                        className="btn btn-secondary btn-small"
+                        onClick={() => setTalkingTo(talkingTo === c.id ? null : c.id)}
+                      >
+                        💬 {talkingTo === c.id ? 'Hide notes' : `Write to ${c.otherPermit.applicantOrganization.name}`}
+                      </button>
+                    </div>
+                  )}
+                  {talkingTo === c.id && c.otherPermit && (
+                    <NotesSection
+                      permitId={c.otherPermit.id}
+                      title={`Notes with ${c.otherPermit.applicantOrganization.name} (permit ${c.otherPermit.permitNumber})`}
+                      intro="Agree how to coordinate, for example sharing one trench or changing dates. The municipality sees these notes."
+                    />
                   )}
 
                   {canManage && editing?.id !== c.id && (

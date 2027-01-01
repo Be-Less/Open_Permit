@@ -96,21 +96,53 @@ function ClickToAdd({ onAdd }: { onAdd: (point: LatLng) => void }) {
   return null;
 }
 
+/** Municipal / ward boundaries, drawn faintly with their names on hover. */
+export function AreaOutlines({ areas }: { areas: { geometry: Geometry; label: string; ward?: boolean }[] }) {
+  return (
+    <>
+      {areas.flatMap((area, i) =>
+        geometryPaths(area.geometry)
+          .filter((p) => p.kind === 'area')
+          .map((path, j) => (
+            <Polygon
+              key={`a-${i}-${j}`}
+              positions={path.points}
+              interactive={false}
+              pathOptions={{
+                color: area.ward ? '#003893' : '#c8102e',
+                weight: area.ward ? 1.5 : 2.5,
+                dashArray: area.ward ? '4 6' : '10 6',
+                fillOpacity: area.ward ? 0.04 : 0.02,
+              }}
+            >
+              <Tooltip direction="center" permanent={false}>
+                {area.label}
+              </Tooltip>
+            </Polygon>
+          )),
+      )}
+    </>
+  );
+}
+
 /** Click along the road to draw the route of the work. */
 export function DrawRouteMap({
   points,
   onChange,
   others = [],
+  areas = [],
   height = 440,
 }: {
   points: LatLng[];
   onChange: (points: LatLng[]) => void;
   others?: MapShape[];
+  areas?: { geometry: Geometry; label: string; ward?: boolean }[];
   height?: number;
 }) {
   return (
     <MapContainer center={points[0] ?? DEFAULT_CENTER} zoom={16} style={{ height }} className="map map-draw">
       <TileLayer url={TILES} attribution={ATTRIBUTION} />
+      <AreaOutlines areas={areas} />
       <ClickToAdd onAdd={(point) => onChange([...points, point])} />
       {others.flatMap((shape, i) =>
         geometryPaths(shape.geometry).map((path, j) => (

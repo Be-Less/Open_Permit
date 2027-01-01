@@ -31,7 +31,7 @@ export function NotificationsPage() {
   return (
     <>
       <div className="page-head">
-        <h1>Messages</h1>
+        <h1>Notices</h1>
         {data && data.unreadCount > 0 && (
           <button className="btn btn-ghost" onClick={() => post('/notifications/read-all').then(reload)}>
             Mark all as read
@@ -59,7 +59,7 @@ export function NotificationsPage() {
           </ul>
         </section>
       ) : (
-        <Empty>No messages yet. You will be told here when something needs your attention.</Empty>
+        <Empty>No notices yet. You will be told here when something needs your attention.</Empty>
       )}
     </>
   );

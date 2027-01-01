@@ -34,7 +34,7 @@ export function PermitsPage() {
   return (
     <>
       <div className="page-head">
-        <h1>{has('UTILITY_PROVIDER') ? 'My permits' : 'Permits'}</h1>
+        <h1>{has('UTILITY_PROVIDER') ? 'My applications' : has('AUTHORITY') ? 'Applications for our area' : 'Applications'}</h1>
         {has('UTILITY_PROVIDER') && (
           <Link to="/permits/new" className="btn btn-primary">
             ➕ New application

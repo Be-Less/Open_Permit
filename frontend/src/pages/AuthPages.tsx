@@ -3,18 +3,59 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { get, post } from '../api/client';
 import type { Organization, Paginated } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import { PortalFooter, PortalHeader } from '../components/Layout';
 import { ErrorBox, Field, Notice } from '../components/ui';
 import { ORG_TYPE } from '../lib/labels';
 import { useLoad } from '../lib/useLoad';
 
 const DEMO_PASSWORD = 'OpenPermit-Demo-2027';
 const DEMO_ACCOUNTS = [
-  { email: 'water@openpermit.demo', who: 'Water company' },
-  { email: 'telecom@openpermit.demo', who: 'Telephone company' },
-  { email: 'reviewer@openpermit.demo', who: 'City reviewer' },
+  { email: 'water@openpermit.demo', who: 'Khanepani (applicant)' },
+  { email: 'budhanilkantha@openpermit.demo', who: 'Budhanilkantha Municipality (approves)' },
+  { email: 'ward3@openpermit.demo', who: 'Ward No. 3 office' },
+  { email: 'tokha@openpermit.demo', who: 'Tokha Municipality' },
+  { email: 'telecom@openpermit.demo', who: 'Nepal Telecom' },
   { email: 'contractor@openpermit.demo', who: 'Contractor' },
   { email: 'admin@openpermit.demo', who: 'Administrator' },
 ];
+
+/** The explanation shown next to the sign-in and registration forms. */
+function HowItWorks() {
+  return (
+    <section className="card">
+      <h2>How it works</h2>
+      <ol className="steps-info">
+        <li>
+          <span>
+            <strong>A utility applies online.</strong> For example, Khanepani wants to lay a water
+            pipe. It marks the route on the map and chooses the dates.
+          </span>
+        </li>
+        <li>
+          <span>
+            <strong>The system finds who must approve.</strong> The application goes automatically
+            to the <strong>municipality</strong> where the road is (for example Budhanilkantha
+            Municipality). If the route crosses into a neighbouring municipality, both must approve.
+            The <strong>ward office</strong> is informed.
+          </span>
+        </li>
+        <li>
+          <span>
+            <strong>Clashes are found early.</strong> If another department (for example Nepal
+            Telecom) plans to dig at the same place and time, both are told and can agree to share
+            one trench.
+          </span>
+        </li>
+        <li>
+          <span>
+            <strong>The municipality decides,</strong> the contractor does the work, and the
+            municipality checks that the road was properly restored.
+          </span>
+        </li>
+      </ol>
+    </section>
+  );
+}
 
 export function LoginPage() {
   const { user, signIn } = useAuth();
@@ -42,15 +83,12 @@ export function LoginPage() {
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-card card">
-        <div className="auth-title">
-          <img src="/favicon.svg" alt="" width={44} height={44} />
-          <div>
-            <h1>OpenPermit</h1>
-            <p className="muted">Permits for road work. Dig once, restore once.</p>
-          </div>
-        </div>
+    <>
+      <PortalHeader />
+      <main className="login-layout">
+      <div className="card">
+        <h1>Sign in</h1>
+        <p className="muted">For staff of utilities, municipalities, ward offices and contractors.</p>
 
         {state?.message && <Notice>{state.message}</Notice>}
 
@@ -93,7 +131,10 @@ export function LoginPage() {
           </details>
         )}
       </div>
-    </main>
+      <HowItWorks />
+      </main>
+      <PortalFooter />
+    </>
   );
 }
 
@@ -125,8 +166,10 @@ export function RegisterPage() {
 
   if (done) {
     return (
-      <main className="auth-page">
-        <div className="auth-card card">
+      <>
+      <PortalHeader />
+      <main className="login-layout">
+        <div className="card">
           <h1>Thank you!</h1>
           <Notice tone="success">
             Your request to join <strong>{done}</strong> has been sent. An administrator will check it.
@@ -137,14 +180,20 @@ export function RegisterPage() {
           </Link>
         </div>
       </main>
+      </>
     );
   }
 
   return (
-    <main className="auth-page">
-      <form className="auth-card card" onSubmit={submit}>
+    <>
+    <PortalHeader />
+    <main className="login-layout">
+      <form className="card" onSubmit={submit}>
         <h1>Create an account</h1>
-        <p className="muted">Tell us who you are and which organization you work for.</p>
+        <p className="muted">
+          Tell us who you are and which organization you work for. An administrator will confirm
+          that you work there before you can sign in.
+        </p>
         <Field label="Your full name">
           <input required minLength={2} value={form.name} onChange={set('name')} />
         </Field>
@@ -157,6 +206,7 @@ export function RegisterPage() {
         <Field label="Your organization">
           <select required value={form.organizationId} onChange={set('organizationId')}>
             <option value="">Select your organization…</option>
+            {/* Utilities, municipalities / ward offices and contractors */}
             {organizations.data?.data.map((org) => (
               <option key={org.id} value={org.id}>
                 {org.name} ({ORG_TYPE[org.type]})
@@ -172,6 +222,9 @@ export function RegisterPage() {
           Already have an account? <Link to="/login">Sign in</Link>
         </p>
       </form>
+      <HowItWorks />
     </main>
+    <PortalFooter />
+    </>
   );
 }

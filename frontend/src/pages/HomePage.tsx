@@ -47,35 +47,70 @@ function UtilityHome() {
   );
 }
 
-function ReviewerHome() {
-  const waiting = useLoad(() => permitsWhere('status=SUBMITTED&sortBy=submittedAt&sortOrder=asc'));
-  const reviewing = useLoad(() => permitsWhere('status=UNDER_REVIEW&sortBy=submittedAt&sortOrder=asc'));
+function AuthorityHome() {
+  const { activeMemberships } = useAuth();
+  const myOffices = activeMemberships.filter((m) => m.role === 'AUTHORITY');
+  const isWardOnly = myOffices.length > 0 && myOffices.every((m) => m.organization.jurisdictionLevel === 'WARD');
+  const myIds = myOffices.map((m) => m.organizationId);
+  const open = useLoad(() =>
+    Promise.all([
+      permitsWhere('status=SUBMITTED&sortBy=submittedAt&sortOrder=asc'),
+      permitsWhere('status=UNDER_REVIEW&sortBy=submittedAt&sortOrder=asc'),
+    ]).then(([a, b]) => [...a, ...b]),
+  );
   const conflicts = useLoad(() =>
     get<Paginated<unknown>>('/conflicts?status=OPEN&severity=CRITICAL&limit=1').then((r) => r.meta.total),
   );
+  const permits = open.data ?? [];
+  const mine = (p: Permit) => p.authorities.filter((a) => myIds.includes(a.organizationId));
+  const needsDecision = permits.filter((p) =>
+    mine(p).some((a) => a.responsibility === 'APPROVAL' && a.decision === 'PENDING'),
+  );
+  const waitingOnOthers = permits.filter(
+    (p) =>
+      mine(p).some((a) => a.responsibility === 'APPROVAL' && a.decision !== 'PENDING') &&
+      p.authorities.some((a) => a.responsibility === 'APPROVAL' && a.decision === 'PENDING'),
+  );
+  const informed = permits.filter((p) => mine(p).some((a) => a.responsibility === 'NOTIFICATION'));
+
+  if (isWardOnly) {
+    return (
+      <section className="card">
+        <h2>Road work planned in your ward ({informed.length})</h2>
+        <p className="muted small">
+          The municipality decides on these applications. Open one to see it on the map and write a
+          note, for example about schools, markets or festivals the work should avoid.
+        </p>
+        <ErrorBox message={open.error} />
+        {open.loading ? <Loading /> : <PermitList permits={informed} empty="No road work planned in your ward." />}
+      </section>
+    );
+  }
 
   return (
     <>
       {conflicts.data ? (
         <Notice tone="warning">
           ⛔ There {conflicts.data === 1 ? 'is' : 'are'} <strong>{conflicts.data}</strong> serious
-          clash{conflicts.data === 1 ? '' : 'es'} (same place, same time) not handled yet. Open an
-          application to see and handle it.
+          clash{conflicts.data === 1 ? '' : 'es'} (same place, same time) in your area not handled yet.
+          Open the application to handle it before approving.
         </Notice>
       ) : null}
-      <div className="grid-2">
+      <section className="card">
+        <h2>Needs your decision ({needsDecision.length})</h2>
+        <p className="muted small">
+          Applications to dig in your area, oldest first. Open one to approve, ask for changes or reject.
+        </p>
+        <ErrorBox message={open.error} />
+        {open.loading ? <Loading /> : <PermitList permits={needsDecision} empty="Nothing waiting for your decision. 👍" />}
+      </section>
+      {waitingOnOthers.length > 0 && (
         <section className="card">
-          <h2>New applications ({waiting.data?.length ?? 0})</h2>
-          <p className="muted small">Oldest first. Open one and press “Start reviewing”.</p>
-          {waiting.loading ? <Loading /> : <PermitList permits={waiting.data ?? []} empty="No new applications." />}
+          <h2>Approved by you, waiting for another office ({waitingOnOthers.length})</h2>
+          <p className="muted small">The work crosses into a neighbouring area, which must approve too.</p>
+          <PermitList permits={waitingOnOthers} empty="" />
         </section>
-        <section className="card">
-          <h2>You are reviewing ({reviewing.data?.length ?? 0})</h2>
-          <p className="muted small">Approve, ask for changes, or reject.</p>
-          {reviewing.loading ? <Loading /> : <PermitList permits={reviewing.data ?? []} empty="Nothing under review." />}
-        </section>
-      </div>
-      <ErrorBox message={waiting.error ?? reviewing.error} />
+      )}
     </>
   );
 }
@@ -133,7 +168,7 @@ export function HomePage() {
         </section>
       )}
       {has('UTILITY_PROVIDER') && <UtilityHome />}
-      {has('AUTHORITY') && <ReviewerHome />}
+      {has('AUTHORITY') && <AuthorityHome />}
       {has('CONTRACTOR') && <ContractorHome />}
     </>
   );

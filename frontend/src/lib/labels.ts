@@ -2,7 +2,9 @@
 // raw values like REQUESTED_MODIFICATION to people.
 
 import type {
+  AuthorityDecision,
   ConflictFinding,
+  JurisdictionLevel,
   ConflictStatus,
   PermitStatus,
   ProjectAction,
@@ -23,12 +25,12 @@ export const STATUS: Record<PermitStatus, { label: string; tone: Tone; help: str
   SUBMITTED: {
     label: 'Sent for review',
     tone: 'blue',
-    help: 'Waiting for the city to start reviewing it.',
+    help: 'Waiting for the municipality to review it.',
   },
   UNDER_REVIEW: {
     label: 'Being reviewed',
     tone: 'blue',
-    help: 'A reviewer at the city is looking at it now.',
+    help: 'The municipality is reviewing it.',
   },
   REQUESTED_MODIFICATION: {
     label: 'Changes requested',
@@ -60,15 +62,28 @@ export const WORK_TYPE: Record<WorkType, string> = {
 export const ROLE: Record<Role, string> = {
   ADMIN: 'Administrator',
   UTILITY_PROVIDER: 'Utility company',
-  AUTHORITY: 'City / authority',
+  AUTHORITY: 'Municipality / ward office',
   CONTRACTOR: 'Contractor',
 };
 
 export const ORG_TYPE: Record<string, string> = {
   PLATFORM: 'Platform',
-  UTILITY_PROVIDER: 'Utility company',
-  AUTHORITY: 'City / authority',
+  UTILITY_PROVIDER: 'Utility / service provider',
+  AUTHORITY: 'Government office',
   CONTRACTOR: 'Contractor',
+};
+
+export const LEVEL: Record<JurisdictionLevel, string> = {
+  MUNICIPALITY: 'Municipality',
+  ROAD_AGENCY: 'Road authority',
+  WARD: 'Ward office',
+};
+
+export const DECISION: Record<AuthorityDecision, { label: string; tone: Tone }> = {
+  PENDING: { label: 'Waiting for decision', tone: 'amber' },
+  APPROVED: { label: 'Approved', tone: 'green' },
+  REJECTED: { label: 'Rejected', tone: 'red' },
+  MODIFICATION_REQUESTED: { label: 'Asked for changes', tone: 'amber' },
 };
 
 export const SEVERITY: Record<Severity, { label: string; tone: Tone; icon: string }> = {

@@ -3,8 +3,8 @@ import type { Geometry } from '../api/types';
 /** Leaflet wants [latitude, longitude]; GeoJSON stores [longitude, latitude]. */
 export type LatLng = [number, number];
 
-/** Kathmandu Ring Road area: where the map opens. */
-export const DEFAULT_CENTER: LatLng = [27.6915, 85.3422];
+/** Budhanilkantha, north of Kathmandu: where the map opens. */
+export const DEFAULT_CENTER: LatLng = [27.77, 85.363];
 
 const toLatLng = ([lon, lat]: number[]): LatLng => [lat, lon];
 

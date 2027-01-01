@@ -49,13 +49,52 @@ export interface Paginated<T> {
   meta: { page: number; limit: number; total: number; totalPages: number };
 }
 
+export type JurisdictionLevel = 'MUNICIPALITY' | 'ROAD_AGENCY' | 'WARD';
+export type AuthorityDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MODIFICATION_REQUESTED';
+
 export interface Membership {
   id: string;
   organizationId: string;
   role: Role;
   status: 'PENDING' | 'ACTIVE' | 'REVOKED';
   isPrimary: boolean;
-  organization: { name: string; code: string; type: string };
+  organization: { name: string; code: string; type: string; jurisdictionLevel: JurisdictionLevel | null };
+}
+
+/** An office responsible for a permit (from its location). */
+export interface PermitAuthority {
+  organizationId: string;
+  name: string;
+  level: JurisdictionLevel | null;
+  responsibility: 'APPROVAL' | 'NOTIFICATION';
+  decision: AuthorityDecision;
+  decidedBy: { id: string; name: string } | null;
+  decidedAt: string | null;
+  comments: string | null;
+}
+
+export interface RoutedAuthority {
+  organizationId: string;
+  name: string;
+  level: JurisdictionLevel;
+  responsibility: 'APPROVAL' | 'NOTIFICATION';
+}
+
+export interface JurisdictionArea {
+  organizationId: string;
+  name: string;
+  code: string;
+  level: JurisdictionLevel;
+  parentOrganizationId: string | null;
+  area: Geometry;
+}
+
+export interface Comment {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: { id: string; name: string };
+  organization: { id: string; name: string };
 }
 
 export interface Profile {
@@ -72,6 +111,8 @@ export interface Organization {
   code: string;
   type: 'PLATFORM' | 'UTILITY_PROVIDER' | 'AUTHORITY' | 'CONTRACTOR';
   isActive: boolean;
+  jurisdictionLevel?: JurisdictionLevel | null;
+  parentOrganizationId?: string | null;
 }
 
 export interface LineGeometry {
@@ -111,6 +152,7 @@ export interface Permit {
   geometries?: PermitGeometry[];
   totalLengthMeters?: number;
   availableActions?: WorkflowAction[];
+  authorities: PermitAuthority[];
 }
 
 export interface PermitSummary {

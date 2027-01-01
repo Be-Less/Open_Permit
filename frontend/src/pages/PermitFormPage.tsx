@@ -4,6 +4,8 @@ import { get, patch, post } from '../api/client';
 import type {
   ConflictFinding,
   Geometry,
+  JurisdictionArea,
+  RoutedAuthority,
   LineGeometry,
   Paginated,
   Permit,
@@ -67,6 +69,8 @@ export function PermitFormPage() {
   const [loaded, setLoaded] = useState(!editing);
   const [nearby, setNearby] = useState<MapShape[]>([]);
   const [findings, setFindings] = useState<ConflictFinding[] | null>(null);
+  const [routing, setRouting] = useState<{ approvers: RoutedAuthority[]; informed: RoutedAuthority[] } | null>(null);
+  const [areas, setAreas] = useState<JurisdictionArea[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -94,6 +98,11 @@ export function PermitFormPage() {
       })
       .catch((e: Error) => setError(e.message));
   }, [id]);
+
+  // Municipal and ward boundaries, so people see whose area they draw in.
+  useEffect(() => {
+    get<JurisdictionArea[]>('/jurisdictions').then(setAreas).catch(() => setAreas([]));
+  }, []);
 
   // Show other planned work on the map while drawing (dashed grey lines).
   useEffect(() => {
@@ -148,13 +157,19 @@ export function PermitFormPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await post<{ conflicts: ConflictFinding[] }>('/conflicts/check', {
-        startDate: details.startDate,
-        endDate: details.endDate,
-        geometries: sites(),
-        ...(id && { excludePermitId: id }),
-      });
+      const [result, route] = await Promise.all([
+        post<{ conflicts: ConflictFinding[] }>('/conflicts/check', {
+          startDate: details.startDate,
+          endDate: details.endDate,
+          geometries: sites(),
+          ...(id && { excludePermitId: id }),
+        }),
+        post<{ approvers: RoutedAuthority[]; informed: RoutedAuthority[] }>('/jurisdictions/lookup', {
+          geometries: sites(),
+        }),
+      ]);
       setFindings(result.conflicts);
+      setRouting(route);
       setStep(3);
     } catch (e) {
       setError((e as Error).message);
@@ -260,7 +275,15 @@ export function PermitFormPage() {
             click adds a point; you need at least two. Drag the map to move around, scroll to zoom.
             Grey dashed lines are other planned work.
           </Notice>
-          <DrawRouteMap points={points} onChange={setPoints} others={nearby} />
+          <DrawRouteMap
+            points={points}
+            onChange={setPoints}
+            others={nearby}
+            areas={areas.map((a) => ({ geometry: a.area, label: a.name, ward: a.level === 'WARD' }))}
+          />
+          <p className="muted small">
+            Red dashed outlines: municipal boundaries. Blue dotted: ward boundaries. Hover to see the name.
+          </p>
           <div className="row map-tools">
             <span className="muted">
               {points.length} point{points.length === 1 ? '' : 's'}
@@ -307,6 +330,31 @@ export function PermitFormPage() {
             )}
           </dl>
 
+          {routing && (
+            <div className="routing">
+              <h3>Who will decide on this application</h3>
+              {routing.approvers.length > 0 ? (
+                <>
+                  <p>
+                    It will be sent to{' '}
+                    <strong>{routing.approvers.map((a) => a.name).join(' and ')}</strong>{' '}
+                    {routing.approvers.length > 1
+                      ? '(the route crosses their boundary, so both must approve)'
+                      : 'for approval'}
+                    .
+                  </p>
+                  {routing.informed.length > 0 && (
+                    <p className="muted">
+                      {routing.informed.map((a) => a.name).join(' and ')} will be informed and can respond.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <ErrorBox message="No municipality registered in this system covers this location, so nobody could approve it. Check the route on the map, or contact the administrator." />
+              )}
+            </div>
+          )}
+
           {findings.length === 0 ? (
             <Notice tone="success">✅ Good news: no other work is planned here at the same time.</Notice>
           ) : (
@@ -342,7 +390,11 @@ export function PermitFormPage() {
             <button className="btn btn-secondary" onClick={() => save(false)} disabled={busy}>
               Save without sending
             </button>
-            <button className="btn btn-primary" onClick={() => save(true)} disabled={busy}>
+            <button
+              className="btn btn-primary"
+              onClick={() => save(true)}
+              disabled={busy || routing?.approvers.length === 0}
+            >
               {busy ? 'Sending…' : '📨 Save and send for review'}
             </button>
           </div>
