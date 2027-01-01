@@ -47,6 +47,14 @@ describe('Application (e2e)', () => {
     expect(typeof response.body.timestamp).toBe('string');
   });
 
+  it('denies protected routes without authentication (deny by default)', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/organizations')
+      .expect(401);
+
+    expect(response.body.message).toBe('Authentication required');
+  });
+
   it('sets security headers', async () => {
     const response = await request(app.getHttpServer()).get('/api/v1/health');
 

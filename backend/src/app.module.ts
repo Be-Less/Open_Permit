@@ -5,6 +5,10 @@ import { validateEnv } from './config/env.validation';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { PrismaModule } from './prisma/prisma.module';
 import { HealthModule } from './health/health.module';
+import { AuthModule } from './auth/auth.module';
+import { OrganizationsModule } from './organizations/organizations.module';
+import { UsersModule } from './users/users.module';
+import { MembershipsModule } from './memberships/memberships.module';
 
 @Module({
   imports: [
@@ -14,7 +18,11 @@ import { HealthModule } from './health/health.module';
       validate: validateEnv,
     }),
     PrismaModule,
+    AuthModule,
     HealthModule,
+    OrganizationsModule,
+    UsersModule,
+    MembershipsModule,
   ],
   providers: [
     // Registered as providers (not in main.ts) so e2e tests that import
