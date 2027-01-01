@@ -12,6 +12,10 @@ import {
   PASSWORD_MIN_LENGTH,
   PasswordService,
 } from './password.service';
+import { AuditAction } from '../audit-logs/audit-actions';
+import { snapshot } from '../audit-logs/audit-diff';
+import { AuditLogService } from '../audit-logs/audit-log.service';
+import { USER_AUDIT_FIELDS } from '../users/users.service';
 
 export const PLATFORM_ORGANIZATION = {
   code: 'PLATFORM',
@@ -33,6 +37,7 @@ export class AdminBootstrapService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
+    private readonly audit: AuditLogService,
   ) {}
 
   /** Returns a list of problems; empty when the input is acceptable. */
@@ -95,6 +100,17 @@ export class AdminBootstrapService {
           approvedAt: new Date(),
         },
       });
+      await this.audit.record(
+        {
+          action: AuditAction.AdminCreated,
+          entityType: 'user',
+          entityId: user.id,
+          actorId: null, // system action (command line)
+          after: snapshot(user, USER_AUDIT_FIELDS),
+          metadata: { source: 'cli', organizationId: platform.id },
+        },
+        tx,
+      );
       return user;
     });
   }

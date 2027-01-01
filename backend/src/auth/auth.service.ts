@@ -31,6 +31,13 @@ import {
 } from './dto/registration-organizations-query.dto';
 import { PasswordService } from './password.service';
 import { TokenService } from './token.service';
+import { AuditAction } from '../audit-logs/audit-actions';
+import { snapshot } from '../audit-logs/audit-diff';
+import { AuditLogService } from '../audit-logs/audit-log.service';
+import { USER_AUDIT_FIELDS } from '../users/users.service';
+
+type LoginFailureReason =
+  'unknown_email' | 'wrong_password' | 'account_pending' | 'account_suspended';
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
 
@@ -40,6 +47,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
     private readonly tokens: TokenService,
+    private readonly audit: AuditLogService,
   ) {}
 
   /** Active organizations that accept join requests (public). */
@@ -101,7 +109,7 @@ export class AuthService {
           },
           select: USER_PUBLIC_SELECT,
         });
-        await tx.organizationMembership.create({
+        const membership = await tx.organizationMembership.create({
           data: {
             userId: created.id,
             organizationId: organization.id,
@@ -109,6 +117,33 @@ export class AuthService {
             status: MembershipStatus.PENDING,
           },
         });
+
+        // Self-registration: the new user is the actor.
+        await this.audit.record(
+          {
+            action: AuditAction.UserRegistered,
+            entityType: 'user',
+            entityId: created.id,
+            actorId: created.id,
+            after: snapshot(created, USER_AUDIT_FIELDS),
+          },
+          tx,
+        );
+        await this.audit.record(
+          {
+            action: AuditAction.MembershipRequested,
+            entityType: 'membership',
+            entityId: membership.id,
+            actorId: created.id,
+            after: {
+              userId: created.id,
+              organizationId: organization.id,
+              role,
+              status: MembershipStatus.PENDING,
+            },
+          },
+          tx,
+        );
         return created;
       });
 
@@ -143,29 +178,63 @@ export class AuthService {
 
     if (!account) {
       await this.passwords.verifyDummy(dto.password);
+      await this.recordLoginFailure(dto.email, 'unknown_email');
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
     if (!(await this.passwords.verify(account.passwordHash, dto.password))) {
+      await this.recordLoginFailure(dto.email, 'wrong_password', account.id);
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
     // Status is only revealed to someone who knows the password.
     if (account.status === UserStatus.PENDING) {
+      await this.recordLoginFailure(dto.email, 'account_pending', account.id);
       throw new ForbiddenException(
         'Your account is awaiting administrator approval',
       );
     }
     if (account.status === UserStatus.SUSPENDED) {
+      await this.recordLoginFailure(dto.email, 'account_suspended', account.id);
       throw new ForbiddenException('Your account has been suspended');
     }
 
-    const user = await this.prisma.user.update({
-      where: { id: account.id },
-      data: { lastLoginAt: new Date() },
-      select: USER_PUBLIC_SELECT,
+    const user = await this.prisma.$transaction(async (tx) => {
+      const loggedIn = await tx.user.update({
+        where: { id: account.id },
+        data: { lastLoginAt: new Date() },
+        select: USER_PUBLIC_SELECT,
+      });
+      await this.audit.record(
+        {
+          action: AuditAction.AuthLoginSucceeded,
+          entityType: 'user',
+          entityId: account.id,
+          actorId: account.id,
+        },
+        tx,
+      );
+      return loggedIn;
     });
     const token = await this.tokens.issue(user.id);
 
     return { ...token, tokenType: 'Bearer', user };
+  }
+
+  /**
+   * Failed sign-ins are recorded for security monitoring. The attempted
+   * email is kept (it may not belong to any account); passwords never are.
+   */
+  private recordLoginFailure(
+    email: string,
+    reason: LoginFailureReason,
+    userId?: string,
+  ): Promise<void> {
+    return this.audit.record({
+      action: AuditAction.AuthLoginFailed,
+      entityType: 'user',
+      entityId: userId ?? null,
+      actorId: null,
+      metadata: { email, reason },
+    });
   }
 }

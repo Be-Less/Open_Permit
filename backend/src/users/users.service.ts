@@ -19,10 +19,19 @@ import {
   USER_PUBLIC_SELECT,
   UserDetail,
 } from './users.select';
+import { AuditAction } from '../audit-logs/audit-actions';
+import { diff } from '../audit-logs/audit-diff';
+import { AuditLogService } from '../audit-logs/audit-log.service';
+
+/** Fields recorded in the audit log. Never add passwordHash. */
+export const USER_AUDIT_FIELDS = ['name', 'email', 'status'] as const;
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditLogService,
+  ) {}
 
   /** ADMIN only (enforced by the controller). */
   async findAll(query: ListUsersQueryDto): Promise<Paginated<PublicUser>> {
@@ -100,15 +109,34 @@ export class UsersService {
       }
     }
 
-    const exists = await this.prisma.user.count({ where: { id } });
-    if (!exists) {
-      throw new NotFoundException('User not found');
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.user.findUnique({
+        where: { id },
+        select: USER_PUBLIC_SELECT,
+      });
+      if (!before) {
+        throw new NotFoundException('User not found');
+      }
 
-    return this.prisma.user.update({
-      where: { id },
-      data: { name: dto.name, status: dto.status },
-      select: USER_DETAIL_SELECT,
+      const updated = await tx.user.update({
+        where: { id },
+        data: { name: dto.name, status: dto.status },
+        select: USER_DETAIL_SELECT,
+      });
+
+      const changes = diff(before, updated, USER_AUDIT_FIELDS);
+      if (changes) {
+        await this.audit.record(
+          {
+            action: AuditAction.UserUpdated,
+            entityType: 'user',
+            entityId: id,
+            ...changes,
+          },
+          tx,
+        );
+      }
+      return updated;
     });
   }
 }

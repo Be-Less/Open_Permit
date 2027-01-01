@@ -1,6 +1,6 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { validateEnv } from './config/env.validation';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { PrismaModule } from './prisma/prisma.module';
@@ -9,6 +9,8 @@ import { AuthModule } from './auth/auth.module';
 import { OrganizationsModule } from './organizations/organizations.module';
 import { UsersModule } from './users/users.module';
 import { MembershipsModule } from './memberships/memberships.module';
+import { AuditLogsModule } from './audit-logs/audit-logs.module';
+import { RequestContextInterceptor } from './common/request-context/request-context';
 
 @Module({
   imports: [
@@ -18,6 +20,7 @@ import { MembershipsModule } from './memberships/memberships.module';
       validate: validateEnv,
     }),
     PrismaModule,
+    AuditLogsModule,
     AuthModule,
     HealthModule,
     OrganizationsModule,
@@ -36,6 +39,7 @@ import { MembershipsModule } from './memberships/memberships.module';
       }),
     },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
   ],
 })
 export class AppModule {}

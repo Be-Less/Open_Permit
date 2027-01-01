@@ -25,6 +25,17 @@ import {
   canTransitionMembership,
   roleForOrganizationType,
 } from './membership-rules';
+import { AuditAction } from '../audit-logs/audit-actions';
+import { diff, snapshot } from '../audit-logs/audit-diff';
+import { AuditLogService } from '../audit-logs/audit-log.service';
+
+const MEMBERSHIP_AUDIT_FIELDS = [
+  'userId',
+  'organizationId',
+  'role',
+  'status',
+  'isPrimary',
+] as const;
 
 const MEMBERSHIP_SELECT = {
   id: true,
@@ -48,7 +59,10 @@ type Tx = Prisma.TransactionClient;
 
 @Injectable()
 export class MembershipsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditLogService,
+  ) {}
 
   /** Admins, or active members of the organization, can list its members. */
   async listMembers(
@@ -128,7 +142,16 @@ export class MembershipsService {
         select: MEMBERSHIP_SELECT,
       });
 
-      await this.activatePendingUser(tx, user.id);
+      await this.audit.record(
+        {
+          action: AuditAction.MembershipAdded,
+          entityType: 'membership',
+          entityId: membership.id,
+          after: snapshot(membership, MEMBERSHIP_AUDIT_FIELDS),
+        },
+        tx,
+      );
+      await this.activatePendingUser(tx, user.id, membership.id);
       return membership;
     });
   }
@@ -208,8 +231,21 @@ export class MembershipsService {
         select: MEMBERSHIP_SELECT,
       });
 
+      const changes = diff(membership, updated, MEMBERSHIP_AUDIT_FIELDS);
+      if (changes) {
+        await this.audit.record(
+          {
+            action: AuditAction.MembershipUpdated,
+            entityType: 'membership',
+            entityId: membership.id,
+            ...changes,
+          },
+          tx,
+        );
+      }
+
       if (status === MembershipStatus.ACTIVE) {
-        await this.activatePendingUser(tx, membership.userId);
+        await this.activatePendingUser(tx, membership.userId, membership.id);
       }
       return updated;
     });
@@ -240,11 +276,29 @@ export class MembershipsService {
     });
   }
 
-  private async activatePendingUser(tx: Tx, userId: string): Promise<void> {
-    await tx.user.updateMany({
+  /** Activates a PENDING account whose membership was just approved (audited). */
+  private async activatePendingUser(
+    tx: Tx,
+    userId: string,
+    membershipId: string,
+  ): Promise<void> {
+    const { count } = await tx.user.updateMany({
       where: { id: userId, status: UserStatus.PENDING },
       data: { status: UserStatus.ACTIVE },
     });
+    if (count > 0) {
+      await this.audit.record(
+        {
+          action: AuditAction.UserUpdated,
+          entityType: 'user',
+          entityId: userId,
+          before: { status: UserStatus.PENDING },
+          after: { status: UserStatus.ACTIVE },
+          metadata: { reason: 'membership_approved', membershipId },
+        },
+        tx,
+      );
+    }
   }
 
   /**

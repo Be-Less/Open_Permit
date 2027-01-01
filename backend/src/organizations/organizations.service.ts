@@ -17,14 +17,41 @@ import {
 import { CreateOrganizationDto } from './dto/create-organization.dto';
 import { ListOrganizationsQueryDto } from './dto/list-organizations-query.dto';
 import { UpdateOrganizationDto } from './dto/update-organization.dto';
+import { AuditAction } from '../audit-logs/audit-actions';
+import { diff, snapshot } from '../audit-logs/audit-diff';
+import { AuditLogService } from '../audit-logs/audit-log.service';
+
+const ORGANIZATION_AUDIT_FIELDS = [
+  'name',
+  'code',
+  'type',
+  'contactEmail',
+  'contactPhone',
+  'isActive',
+] as const satisfies readonly (keyof Organization)[];
 
 @Injectable()
 export class OrganizationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditLogService,
+  ) {}
 
   create(dto: CreateOrganizationDto): Promise<Organization> {
-    // Duplicate codes surface as P2002 and are mapped to 409 by the filter.
-    return this.prisma.organization.create({ data: dto });
+    return this.prisma.$transaction(async (tx) => {
+      // Duplicate codes surface as P2002 and are mapped to 409 by the filter.
+      const organization = await tx.organization.create({ data: dto });
+      await this.audit.record(
+        {
+          action: AuditAction.OrganizationCreated,
+          entityType: 'organization',
+          entityId: organization.id,
+          after: snapshot(organization, ORGANIZATION_AUDIT_FIELDS),
+        },
+        tx,
+      );
+      return organization;
+    });
   }
 
   async findAll(
@@ -76,6 +103,25 @@ export class OrganizationsService {
         'The platform organization cannot be deactivated',
       );
     }
-    return this.prisma.organization.update({ where: { id }, data: dto });
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.organization.update({
+        where: { id },
+        data: dto,
+      });
+      const changes = diff(organization, updated, ORGANIZATION_AUDIT_FIELDS);
+      if (changes) {
+        await this.audit.record(
+          {
+            action: AuditAction.OrganizationUpdated,
+            entityType: 'organization',
+            entityId: id,
+            ...changes,
+          },
+          tx,
+        );
+      }
+      return updated;
+    });
   }
 }
