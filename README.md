@@ -1,0 +1,238 @@
+# OpenPermit
+
+**Right-of-Way permit management for roads and public spaces. Dig Once, Restore Once.**
+
+Utility companies, contractors and city authorities use OpenPermit to apply for, review, approve and
+track permits for work that opens up roads. Its core job is to spot when two organizations plan to dig
+up the **same place at the same time**, so they can coordinate and the road is excavated and restored
+only once.
+
+- **Spatial conflict detection (PostGIS):** finds work sites that overlap or lie within 5 m of each
+  other, and tells crossings, shared alignments and overlapping areas apart.
+- **Scheduling conflicts:** overlapping work periods, and near misses that are chances to coordinate.
+- **Full permit workflow:** draft, submitted, under review, then approved, rejected or changes
+  requested. After approval come in progress and completed. Cancellation is possible until work starts.
+- **Execution tracking:** contractor assignment, progress reports, completion with road-restoration
+  details, and verification by the authority.
+- **Tamper-proof audit trail, in-app notifications, role-based access.**
+
+---
+
+## Quick start
+
+Requirements: **Node.js 22+**, **Docker** (for PostgreSQL + PostGIS).
+
+```bash
+# 1. Database
+docker compose up -d
+
+# 2. Backend
+cd backend
+cp .env.example .env               # then set JWT_SECRET (openssl rand -base64 48)
+npm install                        # also generates the Prisma client
+npm run db:deploy                  # create the tables
+npm run db:seed                    # optional: demo organizations, users and permits
+npm run start:dev                  # http://localhost:3000
+
+# 3. Frontend (see frontend/README.md)
+cd ../frontend
+npm install
+npm run dev                        # http://localhost:5173
+```
+
+- **Interactive API docs:** <http://localhost:3000/api/docs>. Sign in with `POST /auth/login`, click
+  **Authorize** and paste the token.
+- **Health check:** <http://localhost:3000/api/v1/health>
+
+### Demo accounts (`npm run db:seed`)
+
+All accounts use the password **`OpenPermit-Demo-2027`** (override with `DEMO_PASSWORD`). The seed only
+runs on an empty database and refuses `NODE_ENV=production`.
+
+| Email | Role | What to try |
+|---|---|---|
+| `admin@openpermit.demo` | Admin | Approve the pending join request, manage organizations |
+| `water@openpermit.demo` | Utility (KUKL, water) | Permits in every stage; one conflicts with two others |
+| `telecom@openpermit.demo` | Utility (Nepal Telecom) | A fibre permit crossing the water main |
+| `electricity@openpermit.demo` | Utility (Nepal Electricity Authority) | A cable 3 m from the water main |
+| `reviewer@openpermit.demo` | Authority (Kathmandu Metropolitan City) | Review: approval is blocked by a CRITICAL conflict |
+| `contractor@openpermit.demo` | Contractor (Himal Builders) | Report progress on a job under way |
+| `newcomer@openpermit.demo` | Pending | Cannot sign in until the admin approves |
+
+### The first administrator (real deployments)
+
+Registration can never grant admin rights. Create the first administrator from the command line:
+
+```bash
+cd backend
+npm run admin:create -- --email you@example.org --name "Your Name"   # asks for the password
+```
+
+---
+
+## How it works
+
+### Roles
+
+Every user belongs to one or more organizations. **The organization's type decides the role**, so
+nobody can pick their own role:
+
+| Organization type | Role | Can |
+|---|---|---|
+| Platform | **ADMIN** | Manage organizations and users, approve join requests, see everything |
+| Utility provider | **UTILITY_PROVIDER** | Create, edit, submit and cancel their organization's permits; assign contractors |
+| Authority | **AUTHORITY** | Review permits, investigate and resolve conflicts, verify restoration |
+| Contractor | **CONTRACTOR** | See assigned projects, start work, report progress, complete with restoration details |
+
+New users register, choose an organization, and can sign in once an administrator approves them.
+
+### Permit lifecycle
+
+```
+DRAFT -> SUBMITTED -> UNDER_REVIEW -> APPROVED -> IN_PROGRESS -> COMPLETED
+             ^              |   \
+             |              |    -> REJECTED
+             +---- REQUESTED_MODIFICATION
+
+CANCELLED is possible from any state before work starts.
+```
+
+- **Submitting** runs conflict detection in the same transaction and refuses a start date in the past.
+- **Approving** re-runs detection. While a **CRITICAL** conflict is still open, approval is refused
+  unless the reviewer acknowledges or resolves it, or writes an override reason (which is audited).
+- **Rejecting** or requesting changes requires comments.
+- **Rejected, cancelled and completed permits** release the road: their open conflicts are cleared.
+
+### Conflict classification
+
+|                      | Work periods overlap | Within 90 days (no overlap) |
+|----------------------|---------------------|-----------------------------|
+| **Sites intersect**  | CRITICAL            | COORDINATION (dig once together) |
+| **Within 5 m**       | WARNING             | INFO                        |
+
+Each conflict records:
+
+- the kind of overlap (crossing point, shared line, overlapping area)
+- the distance in metres
+- the length of work running within 5 m of the other
+- the overlapping dates or the gap between them
+- its location on the map
+
+Only active permits are compared: drafts, rejected, cancelled and completed permits are ignored.
+
+Other organizations' permits are shown with their permit number, organization, work type and dates,
+never their project details.
+
+---
+
+## API overview
+
+All routes are under `/api/v1` and, except health, login and registration, need
+`Authorization: Bearer <token>`. List endpoints support `page`, `limit` (max 100), `sortBy`,
+`sortOrder` and filters.
+
+| Area | Endpoints |
+|---|---|
+| Auth | `POST /auth/register`, `POST /auth/login`, `GET /auth/profile`, `GET /auth/organizations` |
+| Organizations | `POST/GET /organizations`, `GET/PATCH /organizations/:id`, `GET/POST /organizations/:id/members` |
+| Users & memberships | `GET /users`, `GET/PATCH /users/:id`, `PATCH /memberships/:id` |
+| Permits | `POST/GET /permits`, `GET/PATCH/DELETE /permits/:id` (filters include a map `bbox`) |
+| Workflow | `POST /permits/:id/submit`, `start-review`, `approve`, `reject`, `request-modification`, `cancel`; `GET /permits/:id/history` |
+| Conflicts | `POST /conflicts/check` (preview), `GET /conflicts`, `GET/PATCH /conflicts/:id`, `GET /permits/:id/conflicts`, `POST /permits/:id/conflicts/detect` |
+| Projects | `GET /projects`, `GET /projects/:id`, `POST/DELETE /projects/:id/assignments`, `POST /projects/:id/start`, `PATCH /projects/:id/progress`, `POST /projects/:id/complete`, `POST /projects/:id/verify-restoration` |
+| Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/:id/read`, `POST /notifications/read-all` |
+| Audit | `GET /audit-logs` (admin) |
+
+Geometries are **GeoJSON in WGS 84, `[longitude, latitude]`**: `LineString` for trenches, `Polygon`
+for excavation areas (or their `Multi*` forms), up to 20 work sites per permit.
+
+Single permits and projects include **`availableActions`**: the actions the caller may take right
+now, so a client knows which buttons to show.
+
+---
+
+## Architecture
+
+| Layer | Technology |
+|---|---|
+| API | NestJS 12, TypeScript (strict), REST, Swagger |
+| Database | PostgreSQL 17 + PostGIS 3.5, Prisma 7 (geometry via parameterised raw SQL) |
+| Auth | JWT (HS256, pinned issuer/audience), Argon2id password hashing |
+| Tests | Jest: unit tests plus integration tests against a real PostGIS database |
+| Frontend | React + Vite + Leaflet (beta) |
+
+```
+backend/src/
+  auth/            login, registration, JWT guard, roles, first-admin bootstrap
+  organizations/   users/   memberships/
+  permits/         permits, access rules, the lifecycle rule table and transitions
+  spatial/         all PostGIS SQL, GeoJSON validation
+  scheduling/      work-period overlap logic
+  conflicts/       the detection engine, storage, reviewer decisions
+  approval/        submit / review / approve / reject / cancel
+  projects/        contractors, progress, completion, restoration
+  notifications/   audit-logs/   common/   config/
+backend/prisma/    schema and migrations (CHECK constraints, GIST indexes, append-only audit trigger)
+backend/test/      integration tests (each run rebuilds the openpermit_test database)
+frontend/          beta web interface
+```
+
+**Design principles**
+
+- **Rules live in the database as well as the code.** Dates, geometry validity, conflict pairs and
+  append-only audit logs are all enforced by CHECK constraints and triggers.
+- **Every state change is atomic.** The change, its status history, audit entry, conflict detection and
+  notifications commit together or not at all.
+- **Race-safe.** Status transitions are conditional updates. Conflict detection takes a global advisory
+  lock so simultaneous submissions cannot miss each other. Critical invariants (the last admin, the last
+  contractor) use row locks, with tests that fail if a lock is removed.
+- **Metres, not degrees.** Distances and buffers use PostGIS `geography`. Overlay operations use
+  whichever of geometry or geography is numerically reliable for each step.
+
+---
+
+## Configuration (`backend/.env`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | (required) | PostgreSQL connection string |
+| `JWT_SECRET` | (required) | At least 32 characters |
+| `JWT_EXPIRES_IN_SECONDS` | `3600` | Access-token lifetime |
+| `PORT` | `3000` | HTTP port |
+| `CORS_ORIGINS` | (off) | Comma-separated browser origins allowed to call the API |
+| `SWAGGER_ENABLED` | on unless production | Serve `/api/docs` |
+| `AUTH_THROTTLE_LIMIT` / `AUTH_THROTTLE_TTL_SECONDS` | `10` / `60` | Login and registration attempts per IP |
+| `CONFLICT_BUFFER_METERS` | `5` | Proximity distance for conflicts |
+| `COORDINATION_WINDOW_DAYS` | `90` | Gap still reported as a coordination opportunity (`0` disables) |
+| `SERVICE_AREA_BBOX` | (off) | `minLon,minLat,maxLon,maxLat`; rejects geometries outside it (catches swapped lat/lon) |
+| `APP_TIMEZONE` | `Asia/Kathmandu` | Defines "today" for date rules |
+| `TRUST_PROXY` | (off) | Set behind a reverse proxy so rate limits and audit logs see real client IPs |
+
+---
+
+## Development
+
+```bash
+cd backend
+npm test             # unit tests
+npm run test:e2e     # integration tests against PostGIS (Docker must be running)
+npm run lint
+npm run build
+npm run db:drift     # exits 0 when the database matches the Prisma schema
+npm run db:migrate   # create a new migration after changing prisma/schema.prisma
+```
+
+Integration tests use a separate **`openpermit_test`** database that is dropped and rebuilt from the
+migrations on every run, so they never touch your development data.
+
+## Before going to production
+
+- [ ] Set a strong `JWT_SECRET`, `NODE_ENV=production`, `CORS_ORIGINS` and, behind a proxy, `TRUST_PROXY`.
+- [ ] Run `npm run db:deploy` (never `db:reset` or `db:seed`).
+- [ ] Put the API behind HTTPS.
+- [ ] Back up the database (the audit log is append-only by design).
+- [ ] Known gaps in this version:
+  - no password reset or email delivery
+  - tokens cannot be revoked before they expire (suspending a user takes effect immediately regardless)
+  - no per-authority jurisdiction: any authority can review any permit
+  - no document or photo uploads

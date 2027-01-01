@@ -40,6 +40,21 @@ export function currentRequestMetadata(): RequestMetadata {
 }
 
 /**
+ * Runs work outside HTTP (command-line tools, seeding) as a given user, so
+ * audit entries and notification rules attribute it correctly.
+ */
+export function runAsActor<T>(
+  user: NonNullable<RequestWithUser['user']>,
+  work: () => Promise<T>,
+  userAgent = 'openpermit-cli',
+): Promise<T> {
+  return storage.run(
+    { request: { user, headers: { 'user-agent': userAgent } } },
+    work,
+  );
+}
+
+/**
  * Makes the current HTTP request available to deeper layers (e.g. audit
  * logging) without threading it through every method signature.
  * Interceptors run after guards, so the authenticated user is known.

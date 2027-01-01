@@ -117,6 +117,16 @@ export class EnvironmentVariables {
    */
   @IsString()
   APP_TIMEZONE: string = 'Asia/Kathmandu';
+
+  /**
+   * Set when running behind a reverse proxy / load balancer so client IPs
+   * (used for rate limiting and audit logs) come from X-Forwarded-For.
+   * A hop count ("1"), "true", or an Express trust-proxy list
+   * ("loopback, 10.0.0.0/8"). Unset = trust no proxy.
+   */
+  @IsOptional()
+  @IsString()
+  TRUST_PROXY?: string;
 }
 
 export function validateEnv(

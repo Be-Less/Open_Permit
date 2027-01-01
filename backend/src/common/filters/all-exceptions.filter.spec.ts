@@ -98,6 +98,34 @@ describe('AllExceptionsFilter', () => {
     expect(JSON.stringify(body)).not.toContain('secret-password-hash');
   });
 
+  it('keeps exposed 4xx errors from Express middleware (e.g. body too large)', () => {
+    const tooLarge = Object.assign(new Error('request entity too large'), {
+      status: 413,
+      expose: true,
+      type: 'entity.too.large',
+    });
+    const { status, body } = run(tooLarge);
+
+    expect(status).toBe(413);
+    expect(body).toMatchObject({
+      error: 'Payload Too Large',
+      message: 'request entity too large',
+    });
+  });
+
+  it('does not trust unexposed or non-4xx middleware errors', () => {
+    const hidden = Object.assign(new Error('internal detail'), {
+      status: 400,
+      expose: false,
+    });
+    expect(run(hidden).status).toBe(500);
+    const serverSide = Object.assign(new Error('boom'), {
+      status: 503,
+      expose: true,
+    });
+    expect(run(serverSide).status).toBe(500);
+  });
+
   it('returns a generic 500 for unmapped database errors without leaking details', () => {
     const { status, body } = run(prismaError('P2010', 'XX000'));
 

@@ -146,6 +146,30 @@ describe('Permits (e2e)', () => {
       await create(adminId).expect(403);
     });
 
+    it('accepts the largest allowed work site (5000 points, >100 KB of JSON)', async () => {
+      // 7 decimal places, as GPS devices produce: ~110 KB of JSON.
+      const coordinates = Array.from({ length: 5000 }, (_, i) => [
+        Number((85.3000001 + i * 1.3e-7).toFixed(7)),
+        Number((27.7172001 + i * 1.1e-7).toFixed(7)),
+      ]);
+      expect(JSON.stringify(coordinates).length).toBeGreaterThan(102_400);
+      await create(applicant.user.id, {
+        ...validPermit(),
+        geometries: [{ geometry: { type: 'LineString', coordinates } }],
+      }).expect(201);
+    });
+
+    it('answers 413 (not 500) when the request is larger than the limit', async () => {
+      const res = await create(applicant.user.id, {
+        ...validPermit(),
+        description: 'x'.repeat(5 * 1024 * 1024),
+      }).expect(413);
+      expect(res.body).toMatchObject({
+        statusCode: 413,
+        error: 'Payload Too Large',
+      });
+    });
+
     it('explains geometries PostGIS considers invalid', async () => {
       const bowtie = {
         type: 'Polygon',

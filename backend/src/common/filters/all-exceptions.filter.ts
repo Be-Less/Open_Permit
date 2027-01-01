@@ -128,6 +128,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return this.resolveHttpException(exception);
     }
 
+    const clientError = this.resolveExposedClientError(exception);
+    if (clientError) {
+      return clientError;
+    }
+
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       const state = sqlState(exception);
       return (
@@ -138,6 +143,30 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     return INTERNAL_ERROR;
+  }
+
+  /**
+   * Errors raised by Express middleware (e.g. the JSON body parser) follow
+   * the http-errors convention: a 4xx `status` and `expose: true` when the
+   * message is safe to show the client (e.g. 413 "request entity too large").
+   */
+  private resolveExposedClientError(exception: unknown): ResolvedError | null {
+    if (typeof exception !== 'object' || exception === null) return null;
+    const { status, expose, message } = exception as {
+      status?: unknown;
+      expose?: unknown;
+      message?: unknown;
+    };
+    if (
+      expose === true &&
+      typeof status === 'number' &&
+      status >= 400 &&
+      status < 500 &&
+      typeof message === 'string'
+    ) {
+      return { statusCode: status, message };
+    }
+    return null;
   }
 
   private resolveHttpException(exception: HttpException): ResolvedError {
