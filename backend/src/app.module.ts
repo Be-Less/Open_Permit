@@ -14,6 +14,7 @@ import { SpatialModule } from './spatial/spatial.module';
 import { PermitsModule } from './permits/permits.module';
 import { ConflictsModule } from './conflicts/conflicts.module';
 import { ApprovalModule } from './approval/approval.module';
+import { ProjectsModule } from './projects/projects.module';
 import { ClockModule } from './common/clock/clock.module';
 import { RequestContextInterceptor } from './common/request-context/request-context';
 
@@ -36,6 +37,7 @@ import { RequestContextInterceptor } from './common/request-context/request-cont
     PermitsModule,
     ConflictsModule,
     ApprovalModule,
+    ProjectsModule,
   ],
   providers: [
     // Registered as providers (not in main.ts) so e2e tests that import

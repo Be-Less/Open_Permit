@@ -1,10 +1,9 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import { Prisma, ReviewDecision } from '../generated/prisma/client';
+import { ReviewDecision } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth-user';
 import { AuditAction } from '../audit-logs/audit-actions';
@@ -15,17 +14,8 @@ import {
   ConflictsService,
   DETECTION_LOCK_KEY,
 } from '../conflicts/conflicts.service';
-import { workflowActorsFor } from '../permits/permit-access';
-import {
-  checkTransition,
-  PERMIT_TRANSITIONS,
-  WorkflowAction,
-} from '../permits/permit-workflow';
-import {
-  accessInfo,
-  PermitRecord,
-  PermitsService,
-} from '../permits/permits.service';
+import { PermitWorkflowService } from '../permits/permit-workflow.service';
+import { PermitsService } from '../permits/permits.service';
 import {
   ApproveDto,
   CancelDto,
@@ -34,24 +24,10 @@ import {
   WorkflowResultDto,
 } from './dto/workflow.dto';
 
-type Tx = Prisma.TransactionClient;
-
-const ACTION_LABEL: Record<WorkflowAction, string> = {
-  submit: 'submit',
-  startReview: 'start reviewing',
-  approve: 'approve',
-  reject: 'reject',
-  requestModification: 'request changes to',
-  cancel: 'cancel',
-  startWork: 'start work on',
-  complete: 'complete',
-};
-
 /**
- * Moves permits through their lifecycle. Every transition is checked
- * against the rule table (permit-workflow.ts), applied with a conditional
- * update so concurrent actions cannot both succeed, and recorded in the
- * status history and audit log within the same transaction.
+ * The review workflow: submit, review decisions and cancellation. Each
+ * status change goes through PermitWorkflowService (rule table, race-safe
+ * update, history and audit in the same transaction).
  */
 @Injectable()
 export class ApprovalService {
@@ -61,11 +37,12 @@ export class ApprovalService {
     private readonly conflicts: ConflictsService,
     private readonly audit: AuditLogService,
     private readonly clock: Clock,
+    private readonly workflow: PermitWorkflowService,
   ) {}
 
   /** DRAFT / REQUESTED_MODIFICATION -> SUBMITTED, with conflict detection. */
   async submit(actor: AuthUser, id: string): Promise<WorkflowResultDto> {
-    const permit = await this.loadForAction(actor, id, 'submit');
+    const permit = await this.workflow.loadForAction(actor, id, 'submit');
     if (fromDbDate(permit.startDate) < this.clock.today()) {
       throw new BadRequestException(
         `startDate ${fromDbDate(permit.startDate)} is in the past; update the work period before submitting`,
@@ -76,7 +53,7 @@ export class ApprovalService {
     // SUBMITTED without its conflicts having been checked.
     const detection = await this.prisma.$transaction(
       async (tx) => {
-        await this.transition(tx, actor, permit, 'submit', null, {
+        await this.workflow.transition(tx, actor, permit, 'submit', null, {
           submittedAt: this.clock.now(),
         });
         return this.conflicts.detectAndStore(id, tx);
@@ -89,9 +66,9 @@ export class ApprovalService {
 
   /** SUBMITTED -> UNDER_REVIEW. */
   async startReview(actor: AuthUser, id: string): Promise<WorkflowResultDto> {
-    const permit = await this.loadForAction(actor, id, 'startReview');
+    const permit = await this.workflow.loadForAction(actor, id, 'startReview');
     await this.prisma.$transaction((tx) =>
-      this.transition(tx, actor, permit, 'startReview', null),
+      this.workflow.transition(tx, actor, permit, 'startReview', null),
     );
     return this.result(actor, id);
   }
@@ -107,7 +84,7 @@ export class ApprovalService {
     id: string,
     dto: ApproveDto,
   ): Promise<WorkflowResultDto> {
-    const permit = await this.loadForAction(actor, id, 'approve');
+    const permit = await this.workflow.loadForAction(actor, id, 'approve');
     if (fromDbDate(permit.endDate) < this.clock.today()) {
       throw new ConflictException(
         `The work period ended on ${fromDbDate(permit.endDate)}; request a modification with new dates instead`,
@@ -122,7 +99,13 @@ export class ApprovalService {
       // Hold the detection lock so no conflict can be added between the
       // count below and the commit.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${DETECTION_LOCK_KEY}))`;
-      await this.transition(tx, actor, permit, 'approve', dto.comments ?? null);
+      await this.workflow.transition(
+        tx,
+        actor,
+        permit,
+        'approve',
+        dto.comments ?? null,
+      );
 
       const openCritical = await this.conflicts.countOpenCritical(id, tx);
       if (openCritical > 0 && !dto.conflictOverrideReason) {
@@ -171,9 +154,9 @@ export class ApprovalService {
     id: string,
     dto: DecisionDto,
   ): Promise<WorkflowResultDto> {
-    const permit = await this.loadForAction(actor, id, 'reject');
+    const permit = await this.workflow.loadForAction(actor, id, 'reject');
     await this.prisma.$transaction(async (tx) => {
-      await this.transition(tx, actor, permit, 'reject', dto.comments);
+      await this.workflow.transition(tx, actor, permit, 'reject', dto.comments);
       await tx.permitReview.create({
         data: {
           permitId: id,
@@ -193,9 +176,13 @@ export class ApprovalService {
     id: string,
     dto: DecisionDto,
   ): Promise<WorkflowResultDto> {
-    const permit = await this.loadForAction(actor, id, 'requestModification');
+    const permit = await this.workflow.loadForAction(
+      actor,
+      id,
+      'requestModification',
+    );
     await this.prisma.$transaction(async (tx) => {
-      await this.transition(
+      await this.workflow.transition(
         tx,
         actor,
         permit,
@@ -220,9 +207,9 @@ export class ApprovalService {
     id: string,
     dto: CancelDto,
   ): Promise<WorkflowResultDto> {
-    const permit = await this.loadForAction(actor, id, 'cancel');
+    const permit = await this.workflow.loadForAction(actor, id, 'cancel');
     await this.prisma.$transaction(async (tx) => {
-      await this.transition(tx, actor, permit, 'cancel', dto.reason);
+      await this.workflow.transition(tx, actor, permit, 'cancel', dto.reason);
       await this.conflicts.clearForPermit(id, 'permit_cancelled', tx);
     });
     return this.result(actor, id);
@@ -261,85 +248,6 @@ export class ApprovalService {
   }
 
   // ---------------------------------------------------------------------------
-
-  /**
-   * Loads a permit the caller can see (404 otherwise) and checks the action
-   * against the workflow rules: 403 if the caller may never perform it on
-   * this permit, 409 if the permit is not in a state that allows it.
-   */
-  private async loadForAction(
-    actor: AuthUser,
-    id: string,
-    action: WorkflowAction,
-  ): Promise<PermitRecord> {
-    const permit = await this.permits.loadVisible(actor, id);
-    const check = checkTransition(
-      action,
-      permit.status,
-      workflowActorsFor(actor, accessInfo(permit)),
-    );
-    if (!check.allowed) {
-      if (check.reason === 'not_permitted') {
-        throw new ForbiddenException(
-          `You cannot ${ACTION_LABEL[action]} this permit`,
-        );
-      }
-      throw new ConflictException(
-        `Cannot ${ACTION_LABEL[action]} a permit that is ${permit.status}`,
-      );
-    }
-    return permit;
-  }
-
-  /**
-   * Applies a transition if the permit is still in the status it was loaded
-   * with. If another action got there first, nothing changes and the caller
-   * gets 409 rather than silently acting on a different state.
-   */
-  private async transition(
-    tx: Tx,
-    actor: AuthUser,
-    permit: PermitRecord,
-    action: WorkflowAction,
-    reason: string | null,
-    extra: Prisma.PermitUpdateManyMutationInput = {},
-  ): Promise<void> {
-    const to = PERMIT_TRANSITIONS[action].to;
-    const { count } = await tx.permit.updateMany({
-      where: { id: permit.id, status: permit.status },
-      data: { ...extra, status: to, version: { increment: 1 } },
-    });
-    if (count === 0) {
-      throw new ConflictException(
-        'This permit was changed by someone else in the meantime. Reload it and try again.',
-      );
-    }
-
-    await tx.permitStatusHistory.create({
-      data: {
-        permitId: permit.id,
-        fromStatus: permit.status,
-        toStatus: to,
-        actorId: actor.id,
-        reason,
-      },
-    });
-    await this.audit.record(
-      {
-        action: AuditAction.PermitStatusChanged,
-        entityType: 'permit',
-        entityId: permit.id,
-        before: { status: permit.status },
-        after: { status: to },
-        metadata: {
-          workflowAction: action,
-          reason,
-          permitNumber: permit.permitNumber,
-        },
-      },
-      tx,
-    );
-  }
 
   private async result(
     actor: AuthUser,

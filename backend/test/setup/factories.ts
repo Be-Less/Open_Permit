@@ -111,3 +111,24 @@ export async function createPermitRecord(
   `;
   return permit;
 }
+
+/** An APPROVED permit with its project, as the approval workflow leaves it. */
+export async function createApprovedProject(
+  prisma: PrismaClient,
+  options: {
+    applicantOrganizationId: string;
+    createdById: string;
+    startDate?: string;
+    endDate?: string;
+    wkt?: string;
+  },
+) {
+  const permit = await createPermitRecord(prisma, {
+    ...options,
+    status: PermitStatus.APPROVED,
+  });
+  const project = await prisma.project.create({
+    data: { permitId: permit.id },
+  });
+  return { permit, project };
+}
