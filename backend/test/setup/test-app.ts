@@ -5,6 +5,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
 import { JwtService } from '@nestjs/jwt';
+import { Clock } from '../../src/common/clock/clock.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
 export interface TestApp {
@@ -24,10 +25,19 @@ export interface TestApp {
  * signed with the application's JWT configuration, so every request goes
  * through the production authentication guard.
  */
-export async function createTestApp(): Promise<TestApp> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
+export async function createTestApp(
+  options: { today?: string } = {},
+): Promise<TestApp> {
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  if (options.today) {
+    // A fixed "today" (midday in Kathmandu) so date rules are deterministic.
+    const today = options.today;
+    builder = builder.overrideProvider(Clock).useValue({
+      now: () => new Date(`${today}T06:00:00.000Z`),
+      today: () => today,
+    });
+  }
+  const moduleRef = await builder.compile();
 
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   configureApp(app);

@@ -14,6 +14,7 @@ import {
   validateSync,
 } from 'class-validator';
 import { parseBbox } from '../spatial/bbox';
+import { isValidTimeZone } from '../common/clock/calendar-today';
 
 export enum NodeEnv {
   Development = 'development',
@@ -109,6 +110,13 @@ export class EnvironmentVariables {
   @Min(0)
   @Max(730)
   COORDINATION_WINDOW_DAYS: number = 90;
+
+  /**
+   * IANA time zone that defines "today" for date rules (e.g. a permit cannot
+   * be submitted with a start date in the past).
+   */
+  @IsString()
+  APP_TIMEZONE: string = 'Asia/Kathmandu';
 }
 
 export function validateEnv(
@@ -128,6 +136,17 @@ export function validateEnv(
         property: 'SERVICE_AREA_BBOX',
         constraints: {
           bbox: 'SERVICE_AREA_BBOX must be "minLon,minLat,maxLon,maxLat" within WGS 84 ranges, with min < max',
+        },
+      }),
+    );
+  }
+
+  if (!isValidTimeZone(env.APP_TIMEZONE)) {
+    errors.push(
+      Object.assign(new ValidationError(), {
+        property: 'APP_TIMEZONE',
+        constraints: {
+          timeZone: `APP_TIMEZONE must be an IANA time zone such as Asia/Kathmandu`,
         },
       }),
     );

@@ -35,8 +35,11 @@ import {
   canViewPermit,
   EDITABLE_PERMIT_STATUSES,
   isApplicant,
+  PermitAccessInfo,
   permitVisibilityWhere,
+  workflowActorsFor,
 } from './permit-access';
+import { availableActions } from './permit-workflow';
 
 const PERMIT_INCLUDE = {
   applicantOrganization: { select: { id: true, name: true, code: true } },
@@ -46,7 +49,18 @@ const PERMIT_INCLUDE = {
   },
 } satisfies Prisma.PermitInclude;
 
-type PermitRecord = Prisma.PermitGetPayload<{ include: typeof PERMIT_INCLUDE }>;
+export type PermitRecord = Prisma.PermitGetPayload<{
+  include: typeof PERMIT_INCLUDE;
+}>;
+
+export function accessInfo(permit: PermitRecord): PermitAccessInfo {
+  return {
+    status: permit.status,
+    applicantOrganizationId: permit.applicantOrganizationId,
+    contractorOrganizationIds:
+      permit.project?.assignments.map((a) => a.contractorOrganizationId) ?? [],
+  };
+}
 
 /** Fields recorded in the audit log (in API form: dates as YYYY-MM-DD). */
 const PERMIT_AUDIT_FIELDS = [
@@ -97,6 +111,14 @@ export class PermitsService {
         include: PERMIT_INCLUDE,
       });
       await this.spatial.insertGeometries(tx, permit.id, geometries);
+      await tx.permitStatusHistory.create({
+        data: {
+          permitId: permit.id,
+          fromStatus: null,
+          toStatus: permit.status,
+          actorId: actor.id,
+        },
+      });
 
       await this.audit.record(
         {
@@ -176,7 +198,12 @@ export class PermitsService {
   async findOne(actor: AuthUser, id: string): Promise<PermitDto> {
     const permit = await this.loadVisible(actor, id);
     const geometries = await this.spatial.findByPermitIds([id]);
-    return this.toDto(permit, geometries);
+    const dto = this.toDto(permit, geometries);
+    dto.availableActions = availableActions(
+      permit.status,
+      workflowActorsFor(actor, accessInfo(permit)),
+    );
+    return dto;
   }
 
   async update(
@@ -307,24 +334,12 @@ export class PermitsService {
   }
 
   /** 404 (not 403) when the permit is invisible, so its existence is not revealed. */
-  private async loadVisible(
-    actor: AuthUser,
-    id: string,
-  ): Promise<PermitRecord> {
+  async loadVisible(actor: AuthUser, id: string): Promise<PermitRecord> {
     const permit = await this.prisma.permit.findUnique({
       where: { id },
       include: PERMIT_INCLUDE,
     });
-    if (
-      !permit ||
-      !canViewPermit(actor, {
-        status: permit.status,
-        applicantOrganizationId: permit.applicantOrganizationId,
-        contractorOrganizationIds:
-          permit.project?.assignments.map((a) => a.contractorOrganizationId) ??
-          [],
-      })
-    ) {
+    if (!permit || !canViewPermit(actor, accessInfo(permit))) {
       throw new NotFoundException('Permit not found');
     }
     return permit;

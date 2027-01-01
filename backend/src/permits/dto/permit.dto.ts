@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PermitStatus, WorkType } from '../../generated/prisma/client';
 import { PermitGeometryDto } from './permit-geometry.dto';
+import { WORKFLOW_ACTIONS, type WorkflowAction } from '../permit-workflow';
 
 class PermitOrganizationDto {
   @ApiProperty({ format: 'uuid' })
@@ -92,4 +93,12 @@ export class PermitDto {
     description: 'Sum of geometry areas, in square metres',
   })
   totalAreaSqMeters?: number;
+
+  @ApiPropertyOptional({
+    enum: WORKFLOW_ACTIONS,
+    isArray: true,
+    description:
+      'Workflow actions you can perform on this permit now (single-permit responses)',
+  })
+  availableActions?: WorkflowAction[];
 }

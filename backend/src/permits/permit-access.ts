@@ -3,7 +3,8 @@ import {
   PermitStatus,
   Prisma,
 } from '../generated/prisma/client';
-import { AuthUser, isAdmin, isMemberOf } from '../auth/auth-user';
+import { AuthUser, hasRole, isAdmin, isMemberOf } from '../auth/auth-user';
+import type { WorkflowActor } from './permit-workflow';
 
 /** The only states in which the applicant may change a permit. */
 export const EDITABLE_PERMIT_STATUSES: readonly PermitStatus[] = [
@@ -86,4 +87,23 @@ export function permitVisibilityWhere(user: AuthUser): Prisma.PermitWhereInput {
 
   // No qualifying membership: match nothing.
   return visible.length > 0 ? { OR: visible } : { id: { in: [] } };
+}
+
+/** The capacities in which a user may act on a permit (for the workflow). */
+export function workflowActorsFor(
+  user: AuthUser,
+  permit: PermitAccessInfo,
+): WorkflowActor[] {
+  const actors: WorkflowActor[] = [];
+  if (isApplicant(user, permit.applicantOrganizationId))
+    actors.push('APPLICANT');
+  if (hasRole(user, MembershipRole.AUTHORITY)) actors.push('REVIEWER');
+  if (isAdmin(user)) actors.push('ADMIN');
+  const contractorOrgs = orgIdsWithRole(user, MembershipRole.CONTRACTOR);
+  if (
+    permit.contractorOrganizationIds.some((id) => contractorOrgs.includes(id))
+  ) {
+    actors.push('CONTRACTOR');
+  }
+  return actors;
 }

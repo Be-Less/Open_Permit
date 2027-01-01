@@ -77,4 +77,14 @@ describe('validateEnv', () => {
       ).toThrow(/SERVICE_AREA_BBOX/);
     },
   );
+
+  it('validates APP_TIMEZONE', () => {
+    expect(validateEnv(required).APP_TIMEZONE).toBe('Asia/Kathmandu');
+    expect(
+      validateEnv({ ...required, APP_TIMEZONE: 'Europe/London' }).APP_TIMEZONE,
+    ).toBe('Europe/London');
+    expect(() =>
+      validateEnv({ ...required, APP_TIMEZONE: 'Mars/Olympus_Mons' }),
+    ).toThrow(/APP_TIMEZONE/);
+  });
 });

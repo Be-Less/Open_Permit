@@ -13,6 +13,8 @@ import { AuditLogsModule } from './audit-logs/audit-logs.module';
 import { SpatialModule } from './spatial/spatial.module';
 import { PermitsModule } from './permits/permits.module';
 import { ConflictsModule } from './conflicts/conflicts.module';
+import { ApprovalModule } from './approval/approval.module';
+import { ClockModule } from './common/clock/clock.module';
 import { RequestContextInterceptor } from './common/request-context/request-context';
 
 @Module({
@@ -23,6 +25,7 @@ import { RequestContextInterceptor } from './common/request-context/request-cont
       validate: validateEnv,
     }),
     PrismaModule,
+    ClockModule,
     AuditLogsModule,
     SpatialModule,
     AuthModule,
@@ -32,6 +35,7 @@ import { RequestContextInterceptor } from './common/request-context/request-cont
     MembershipsModule,
     PermitsModule,
     ConflictsModule,
+    ApprovalModule,
   ],
   providers: [
     // Registered as providers (not in main.ts) so e2e tests that import

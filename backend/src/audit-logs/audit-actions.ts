@@ -27,6 +27,8 @@ export const AuditAction = {
   PermitCreated: 'permit.created',
   PermitUpdated: 'permit.updated',
   PermitDeleted: 'permit.deleted',
+  PermitStatusChanged: 'permit.status_changed',
+  PermitConflictOverride: 'permit.conflict_override',
   ConflictDetected: 'conflict.detected',
   ConflictReclassified: 'conflict.reclassified',
   ConflictReopened: 'conflict.reopened',

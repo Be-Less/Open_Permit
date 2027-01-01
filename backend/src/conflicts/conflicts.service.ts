@@ -4,7 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ConflictStatus, Prisma } from '../generated/prisma/client';
+import {
+  ConflictSeverity,
+  ConflictStatus,
+  Prisma,
+} from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser, isAdmin } from '../auth/auth-user';
 import { AuditAction } from '../audit-logs/audit-actions';
@@ -376,6 +380,55 @@ export class ConflictsService {
       );
     });
     return this.findOne(actor, id);
+  }
+
+  /**
+   * Removes the open (and acknowledged) conflicts of a permit that no longer
+   * occupies the road because it was rejected or cancelled. Reviewed
+   * (RESOLVED / DISMISSED) records are kept as history.
+   */
+  async clearForPermit(
+    permitId: string,
+    reason: string,
+    tx: Tx,
+  ): Promise<number> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${DETECTION_LOCK_KEY}))`;
+    const stale = await tx.conflict.findMany({
+      where: {
+        OR: [{ permitAId: permitId }, { permitBId: permitId }],
+        status: { in: [ConflictStatus.OPEN, ConflictStatus.ACKNOWLEDGED] },
+      },
+    });
+    for (const conflict of stale) {
+      await tx.conflict.delete({ where: { id: conflict.id } });
+      await this.audit.record(
+        {
+          action: AuditAction.ConflictCleared,
+          entityType: 'conflict',
+          entityId: conflict.id,
+          before: snapshot(conflict, CONFLICT_AUDIT_FIELDS),
+          metadata: {
+            permitAId: conflict.permitAId,
+            permitBId: conflict.permitBId,
+            triggeredByPermitId: permitId,
+            reason,
+          },
+        },
+        tx,
+      );
+    }
+    return stale.length;
+  }
+
+  /** Open CRITICAL conflicts involving a permit (these block approval). */
+  countOpenCritical(permitId: string, tx: Tx): Promise<number> {
+    return tx.conflict.count({
+      where: {
+        OR: [{ permitAId: permitId }, { permitBId: permitId }],
+        severity: ConflictSeverity.CRITICAL,
+        status: ConflictStatus.OPEN,
+      },
+    });
   }
 
   // ---------------------------------------------------------------------------
