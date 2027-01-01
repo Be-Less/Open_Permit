@@ -8,6 +8,7 @@ import {
 import {
   MembershipRole,
   MembershipStatus,
+  NotificationType,
   Prisma,
   UserStatus,
 } from '../generated/prisma/client';
@@ -28,6 +29,7 @@ import {
 import { AuditAction } from '../audit-logs/audit-actions';
 import { diff, snapshot } from '../audit-logs/audit-diff';
 import { AuditLogService } from '../audit-logs/audit-log.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const MEMBERSHIP_AUDIT_FIELDS = [
   'userId',
@@ -62,6 +64,7 @@ export class MembershipsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Admins, or active members of the organization, can list its members. */
@@ -152,6 +155,12 @@ export class MembershipsService {
         tx,
       );
       await this.activatePendingUser(tx, user.id, membership.id);
+      await this.notifyApproved(
+        tx,
+        membership.userId,
+        membership.id,
+        organization.id,
+      );
       return membership;
     });
   }
@@ -247,6 +256,17 @@ export class MembershipsService {
       if (status === MembershipStatus.ACTIVE) {
         await this.activatePendingUser(tx, membership.userId, membership.id);
       }
+      if (
+        membership.status !== MembershipStatus.ACTIVE &&
+        status === MembershipStatus.ACTIVE
+      ) {
+        await this.notifyApproved(
+          tx,
+          membership.userId,
+          membership.id,
+          membership.organizationId,
+        );
+      }
       return updated;
     });
   }
@@ -273,6 +293,25 @@ export class MembershipsService {
     await tx.organizationMembership.updateMany({
       where: { userId, isPrimary: true },
       data: { isPrimary: false },
+    });
+  }
+
+  private async notifyApproved(
+    tx: Tx,
+    userId: string,
+    membershipId: string,
+    organizationId: string,
+  ): Promise<void> {
+    const organization = await tx.organization.findUniqueOrThrow({
+      where: { id: organizationId },
+      select: { name: true },
+    });
+    await this.notifications.notify(tx, {
+      recipientIds: [userId],
+      type: NotificationType.MEMBERSHIP_APPROVED,
+      title: `You are now a member of ${organization.name}`,
+      body: `Your membership of ${organization.name} is active. You can sign in and act on its behalf.`,
+      payload: { membershipId, organizationId },
     });
   }
 

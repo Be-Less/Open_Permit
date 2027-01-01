@@ -3,10 +3,16 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client';
+import {
+  MembershipRole,
+  NotificationType,
+  Prisma,
+} from '../generated/prisma/client';
 import { AuthUser } from '../auth/auth-user';
 import { AuditAction } from '../audit-logs/audit-actions';
 import { AuditLogService } from '../audit-logs/audit-log.service';
+import { fromDbDate } from '../common/dates/calendar-date';
+import { NotificationsService } from '../notifications/notifications.service';
 import { workflowActorsFor } from './permit-access';
 import {
   checkTransition,
@@ -36,6 +42,7 @@ export class PermitWorkflowService {
   constructor(
     private readonly permits: PermitsService,
     private readonly audit: AuditLogService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -71,7 +78,7 @@ export class PermitWorkflowService {
    * Applies a transition if the permit is still in the status it was loaded
    * with. If another action got there first, nothing changes and the caller
    * gets 409 rather than silently acting on a different state. Writes the
-   * status history and audit entry in the same transaction.
+   * status history, audit entry and notifications in the same transaction.
    */
   async transition(
     tx: Prisma.TransactionClient,
@@ -116,5 +123,54 @@ export class PermitWorkflowService {
       },
       tx,
     );
+
+    await this.notifyStatusChange(tx, permit, action, to, reason);
+  }
+
+  /**
+   * The applicant organization hears about every status change; reviewers
+   * additionally hear about new submissions.
+   */
+  private async notifyStatusChange(
+    tx: Prisma.TransactionClient,
+    permit: PermitRecord,
+    action: WorkflowAction,
+    to: string,
+    reason: string | null,
+  ): Promise<void> {
+    const payload = {
+      permitId: permit.id,
+      permitNumber: permit.permitNumber,
+      status: to,
+    };
+
+    await this.notifications.notify(tx, {
+      recipientIds: await this.notifications.membersOf(
+        tx,
+        [permit.applicantOrganizationId],
+        [MembershipRole.UTILITY_PROVIDER],
+      ),
+      type: NotificationType.PERMIT_STATUS_CHANGED,
+      title: `Permit ${permit.permitNumber} is now ${to}`,
+      body:
+        `"${permit.projectName}" moved from ${permit.status} to ${to}.` +
+        (reason ? ` Reason: ${reason}` : ''),
+      payload,
+    });
+
+    if (action === 'submit') {
+      await this.notifications.notify(tx, {
+        recipientIds: await this.notifications.usersWithRole(
+          tx,
+          MembershipRole.AUTHORITY,
+        ),
+        type: NotificationType.PERMIT_SUBMITTED,
+        title: `Permit ${permit.permitNumber} submitted for review`,
+        body:
+          `${permit.applicantOrganization.name} submitted "${permit.projectName}" on ` +
+          `${permit.roadName}, ${fromDbDate(permit.startDate)} to ${fromDbDate(permit.endDate)}.`,
+        payload,
+      });
+    }
   }
 }

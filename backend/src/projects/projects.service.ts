@@ -6,6 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  MembershipRole,
+  NotificationType,
   OrganizationType,
   PermitStatus,
   Prisma,
@@ -24,6 +26,7 @@ import {
   toPrismaPage,
 } from '../common/pagination/paginated';
 import { ConflictsService } from '../conflicts/conflicts.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   canViewPermit,
   PermitAccessInfo,
@@ -108,6 +111,7 @@ export class ProjectsService {
     private readonly conflicts: ConflictsService,
     private readonly audit: AuditLogService,
     private readonly clock: Clock,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async findAll(
@@ -231,6 +235,20 @@ export class ProjectsService {
         },
         tx,
       );
+      await this.notifications.notify(tx, {
+        recipientIds: await this.notifications.membersOf(
+          tx,
+          [contractor.id],
+          [MembershipRole.CONTRACTOR],
+        ),
+        type: NotificationType.PROJECT_ASSIGNED,
+        title: `${contractor.name} assigned to permit ${project.permit.permitNumber}`,
+        body:
+          `${project.permit.applicantOrganization.name} assigned your organization to ` +
+          `"${project.permit.projectName}" on ${project.permit.roadName} ` +
+          `(${fromDbDate(project.permit.startDate)} to ${fromDbDate(project.permit.endDate)}).`,
+        payload: { projectId: id, permitId: project.permitId },
+      });
     });
     return this.findOne(actor, id);
   }
@@ -333,6 +351,13 @@ export class ProjectsService {
           note: dto.note,
         },
       });
+      await this.notifyApplicant(
+        tx,
+        current,
+        `Permit ${current.permit.permitNumber}: work is ${dto.progressPercent}% complete`,
+        `Progress on "${current.permit.projectName}" was reported at ${dto.progressPercent}%` +
+          (dto.note ? `: ${dto.note}` : '.'),
+      );
     });
     return this.findOne(actor, id);
   }
@@ -409,12 +434,24 @@ export class ProjectsService {
   ): Promise<ProjectDto> {
     await this.loadForAction(actor, id, 'verifyRestoration');
     await this.prisma.$transaction(async (tx) => {
-      await this.lockAndRecheck(tx, actor, id, 'verifyRestoration');
+      const current = await this.lockAndRecheck(
+        tx,
+        actor,
+        id,
+        'verifyRestoration',
+      );
       await this.updateProject(
         tx,
         id,
         { restorationStatus: RestorationStatus.VERIFIED },
         { verificationNotes: dto.notes ?? null },
+      );
+      await this.notifyApplicant(
+        tx,
+        current,
+        `Permit ${current.permit.permitNumber}: road restoration verified`,
+        `The restoration of ${current.permit.roadName} for "${current.permit.projectName}" was inspected and verified.`,
+        { includeContractors: true },
       );
     });
     return this.findOne(actor, id);
@@ -512,6 +549,37 @@ export class ProjectsService {
         tx,
       );
     }
+  }
+
+  /** Notifies the applicant organization (and optionally the contractors). */
+  private async notifyApplicant(
+    tx: Tx,
+    project: ProjectRecord,
+    title: string,
+    body: string,
+    options: { includeContractors?: boolean } = {},
+  ): Promise<void> {
+    const recipients = await this.notifications.membersOf(
+      tx,
+      [project.permit.applicantOrganizationId],
+      [MembershipRole.UTILITY_PROVIDER],
+    );
+    if (options.includeContractors) {
+      recipients.push(
+        ...(await this.notifications.membersOf(
+          tx,
+          project.assignments.map((a) => a.contractorOrganizationId),
+          [MembershipRole.CONTRACTOR],
+        )),
+      );
+    }
+    await this.notifications.notify(tx, {
+      recipientIds: recipients,
+      type: NotificationType.PROJECT_PROGRESS_UPDATED,
+      title,
+      body,
+      payload: { projectId: project.id, permitId: project.permitId },
+    });
   }
 
   private state(project: ProjectRecord) {

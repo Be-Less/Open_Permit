@@ -7,6 +7,8 @@ import {
 import {
   ConflictSeverity,
   ConflictStatus,
+  MembershipRole,
+  NotificationType,
   Prisma,
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -14,6 +16,7 @@ import { AuthUser, isAdmin } from '../auth/auth-user';
 import { AuditAction } from '../audit-logs/audit-actions';
 import { diff, snapshot } from '../audit-logs/audit-diff';
 import { AuditLogService } from '../audit-logs/audit-log.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { fromDbDate, toDbDate } from '../common/dates/calendar-date';
 import {
   Paginated,
@@ -83,6 +86,25 @@ const CONFLICT_AUDIT_FIELDS = [
  */
 export const DETECTION_LOCK_KEY = 'openpermit.conflict-detection';
 
+type AnnouncedConflict = Prisma.ConflictGetPayload<object> & {
+  reopened: boolean;
+};
+
+/** "work sites overlap and work periods overlap on 2027-03-10 to 2027-03-15" */
+function describe(conflict: Prisma.ConflictGetPayload<object>): string {
+  const where =
+    conflict.spatialRelation === 'OVERLAP'
+      ? 'work sites overlap'
+      : `work sites are ${Number(conflict.distanceMeters).toFixed(1)} m apart`;
+  const when =
+    conflict.temporalRelation === 'OVERLAP' &&
+    conflict.overlapStartDate &&
+    conflict.overlapEndDate
+      ? `work periods overlap from ${fromDbDate(conflict.overlapStartDate)} to ${fromDbDate(conflict.overlapEndDate)}`
+      : `work periods are ${conflict.gapDays} days apart`;
+  return `${where} and ${when}`;
+}
+
 const decimal = (value: Prisma.Decimal | null) =>
   value === null ? null : Number(value);
 
@@ -94,6 +116,7 @@ export class ConflictsService {
     private readonly spatial: SpatialRepository,
     private readonly workSites: WorkSiteValidator,
     private readonly audit: AuditLogService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Checks a planned permit against existing ones without storing anything. */
@@ -169,6 +192,7 @@ export class ConflictsService {
     );
 
     const result = { created: 0, updated: 0, reopened: 0, cleared: 0 };
+    const toAnnounce: AnnouncedConflict[] = [];
     const now = new Date();
 
     for (const finding of findings) {
@@ -197,6 +221,7 @@ export class ConflictsService {
           tx,
         );
         result.created++;
+        toAnnounce.push({ ...created, reopened: false });
         continue;
       }
 
@@ -233,7 +258,10 @@ export class ConflictsService {
           },
           tx,
         );
-        if (reopen) result.reopened++;
+        if (reopen) {
+          result.reopened++;
+          toAnnounce.push({ ...updated, reopened: true });
+        }
       }
     }
 
@@ -263,6 +291,7 @@ export class ConflictsService {
       }
     }
 
+    await this.announce(tx, toAnnounce);
     return result;
   }
 
@@ -432,6 +461,86 @@ export class ConflictsService {
   }
 
   // ---------------------------------------------------------------------------
+
+  /**
+   * Tells each side about the other permit (number and organization only;
+   * project details of another organization are not disclosed), and
+   * reviewers about critical conflicts.
+   */
+  private async announce(
+    tx: Tx,
+    conflicts: AnnouncedConflict[],
+  ): Promise<void> {
+    if (conflicts.length === 0) return;
+    const permitIds = [
+      ...new Set(conflicts.flatMap((c) => [c.permitAId, c.permitBId])),
+    ];
+    const permits = new Map(
+      (
+        await tx.permit.findMany({
+          where: { id: { in: permitIds } },
+          select: {
+            id: true,
+            permitNumber: true,
+            applicantOrganizationId: true,
+            applicantOrganization: { select: { name: true } },
+          },
+        })
+      ).map((p) => [p.id, p]),
+    );
+    const reviewers = conflicts.some(
+      (c) => c.severity === ConflictSeverity.CRITICAL,
+    )
+      ? await this.notifications.usersWithRole(tx, MembershipRole.AUTHORITY)
+      : [];
+
+    for (const conflict of conflicts) {
+      const a = permits.get(conflict.permitAId)!;
+      const b = permits.get(conflict.permitBId)!;
+      const verb = conflict.reopened ? 'reopened' : 'detected';
+      const payload = {
+        conflictId: conflict.id,
+        severity: conflict.severity,
+        permitAId: a.id,
+        permitBId: b.id,
+      };
+      const sides =
+        a.applicantOrganizationId === b.applicantOrganizationId
+          ? [{ mine: a, other: b }]
+          : [
+              { mine: a, other: b },
+              { mine: b, other: a },
+            ];
+
+      for (const { mine, other } of sides) {
+        await this.notifications.notify(tx, {
+          recipientIds: await this.notifications.membersOf(
+            tx,
+            [mine.applicantOrganizationId],
+            [MembershipRole.UTILITY_PROVIDER],
+          ),
+          type: NotificationType.CONFLICT_DETECTED,
+          title: `${conflict.severity} conflict ${verb} for permit ${mine.permitNumber}`,
+          body:
+            `Permit ${mine.permitNumber} conflicts with permit ${other.permitNumber} ` +
+            `(${other.applicantOrganization.name}): ${describe(conflict)}.`,
+          payload,
+        });
+      }
+
+      if (conflict.severity === ConflictSeverity.CRITICAL) {
+        await this.notifications.notify(tx, {
+          recipientIds: reviewers,
+          type: NotificationType.CONFLICT_DETECTED,
+          title: `CRITICAL conflict ${verb}: ${a.permitNumber} and ${b.permitNumber}`,
+          body:
+            `Permits ${a.permitNumber} (${a.applicantOrganization.name}) and ` +
+            `${b.permitNumber} (${b.applicantOrganization.name}): ${describe(conflict)}.`,
+          payload,
+        });
+      }
+    }
+  }
 
   /**
    * The severity enum is declared most-severe-first (CRITICAL ... INFO), so

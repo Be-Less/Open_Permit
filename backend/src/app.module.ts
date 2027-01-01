@@ -10,6 +10,7 @@ import { OrganizationsModule } from './organizations/organizations.module';
 import { UsersModule } from './users/users.module';
 import { MembershipsModule } from './memberships/memberships.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { SpatialModule } from './spatial/spatial.module';
 import { PermitsModule } from './permits/permits.module';
 import { ConflictsModule } from './conflicts/conflicts.module';
@@ -28,6 +29,7 @@ import { RequestContextInterceptor } from './common/request-context/request-cont
     PrismaModule,
     ClockModule,
     AuditLogsModule,
+    NotificationsModule,
     SpatialModule,
     AuthModule,
     HealthModule,

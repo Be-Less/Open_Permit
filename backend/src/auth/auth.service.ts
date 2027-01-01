@@ -6,7 +6,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import {
+  MembershipRole,
   MembershipStatus,
+  NotificationType,
   Prisma,
   UserStatus,
 } from '../generated/prisma/client';
@@ -34,6 +36,7 @@ import { TokenService } from './token.service';
 import { AuditAction } from '../audit-logs/audit-actions';
 import { snapshot } from '../audit-logs/audit-diff';
 import { AuditLogService } from '../audit-logs/audit-log.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { USER_AUDIT_FIELDS } from '../users/users.service';
 
 type LoginFailureReason =
@@ -48,6 +51,7 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly tokens: TokenService,
     private readonly audit: AuditLogService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Active organizations that accept join requests (public). */
@@ -144,6 +148,20 @@ export class AuthService {
           },
           tx,
         );
+        await this.notifications.notify(tx, {
+          recipientIds: await this.notifications.usersWithRole(
+            tx,
+            MembershipRole.ADMIN,
+          ),
+          type: NotificationType.MEMBERSHIP_REQUESTED,
+          title: `${created.name} asked to join ${organization.name}`,
+          body: `${created.name} (${created.email}) registered and requested ${role} access to ${organization.name}. Review the request under the organization's members.`,
+          payload: {
+            userId: created.id,
+            organizationId: organization.id,
+            membershipId: membership.id,
+          },
+        });
         return created;
       });
 
