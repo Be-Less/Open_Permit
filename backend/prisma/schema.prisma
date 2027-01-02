@@ -184,8 +184,31 @@ enum NotificationType {
   PROJECT_ASSIGNED
   PROJECT_PROGRESS_UPDATED
   PERMIT_COMMENT
+  ORGANIZATION_REQUESTED
 
   @@map("notification_type")
+}
+
+enum OrganizationRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+
+  @@map("organization_request_status")
+}
+
+/// What an uploaded registration document is.
+enum RegistrationDocumentKind {
+  REGISTRATION_CERTIFICATE
+  PAN_VAT_CERTIFICATE
+  AUTHORIZATION_LETTER
+  CONTACT_ID
+  OPERATING_LICENSE
+  CONTRACTOR_LICENSE
+  OFFICIAL_LETTER
+  OTHER
+
+  @@map("registration_document_kind")
 }
 
 // ---------------------------------------------------------------------------
@@ -208,13 +231,14 @@ model Organization {
   createdAt            DateTime                                    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime                                    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  parentOrganization Organization?            @relation("OrganizationParent", fields: [parentOrganizationId], references: [id], onDelete: Restrict)
-  childOrganizations Organization[]           @relation("OrganizationParent")
-  memberships        OrganizationMembership[]
-  permits            Permit[]
-  projectAssignments ProjectAssignment[]
-  permitAuthorities  PermitAuthority[]
-  permitComments     PermitComment[]
+  parentOrganization  Organization?            @relation("OrganizationParent", fields: [parentOrganizationId], references: [id], onDelete: Restrict)
+  childOrganizations  Organization[]           @relation("OrganizationParent")
+  memberships         OrganizationMembership[]
+  permits             Permit[]
+  projectAssignments  ProjectAssignment[]
+  permitAuthorities   PermitAuthority[]
+  permitComments      PermitComment[]
+  registrationRequest OrganizationRequest?
 
   @@index([type])
   @@index([jurisdictionGeom], map: "organizations_jurisdiction_geom_gist", type: Gist)
@@ -232,19 +256,79 @@ model User {
   createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  memberships         OrganizationMembership[] @relation("MembershipUser")
-  approvedMemberships OrganizationMembership[] @relation("MembershipApprover")
-  createdPermits      Permit[]
-  statusChanges       PermitStatusHistory[]
-  reviews             PermitReview[]
-  assignmentsMade     ProjectAssignment[]
-  progressUpdates     ProjectProgressUpdate[]
-  resolvedConflicts   Conflict[]
-  notifications       Notification[]
-  authorityDecisions  PermitAuthority[]
-  permitComments      PermitComment[]
+  memberships                  OrganizationMembership[] @relation("MembershipUser")
+  approvedMemberships          OrganizationMembership[] @relation("MembershipApprover")
+  createdPermits               Permit[]
+  statusChanges                PermitStatusHistory[]
+  reviews                      PermitReview[]
+  assignmentsMade              ProjectAssignment[]
+  progressUpdates              ProjectProgressUpdate[]
+  resolvedConflicts            Conflict[]
+  notifications                Notification[]
+  authorityDecisions           PermitAuthority[]
+  permitComments               PermitComment[]
+  reviewedOrganizationRequests OrganizationRequest[]    @relation("OrganizationRequestReviewer")
 
   @@map("users")
+}
+
+// ---------------------------------------------------------------------------
+// Organization registration requests
+// ---------------------------------------------------------------------------
+
+/// A new organization asking to join, with its documents. Approving it creates
+/// the organization and its contact person's account in one step.
+model OrganizationRequest {
+  id                  String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Short code the applicant uses to check the request's status.
+  reference           String                    @unique @db.VarChar(20)
+  status              OrganizationRequestStatus @default(PENDING)
+  type                OrganizationType
+  name                String                    @db.VarChar(150)
+  code                String                    @db.VarChar(50)
+  panNumber           String?                   @map("pan_number") @db.VarChar(9)
+  registrationNumber  String?                   @map("registration_number") @db.VarChar(60)
+  address             String                    @db.VarChar(300)
+  phone               String                    @db.VarChar(30)
+  officialEmail       String                    @map("official_email") @db.VarChar(255)
+  contactName         String                    @map("contact_name") @db.VarChar(100)
+  contactPosition     String                    @map("contact_position") @db.VarChar(100)
+  /// Lower-cased; becomes the first account's sign-in email.
+  contactEmail        String                    @map("contact_email") @db.VarChar(255)
+  /// Kept only while pending, then moved to the account or erased.
+  contactPasswordHash String?                   @map("contact_password_hash") @db.VarChar(255)
+  reviewNote          String?                   @map("review_note") @db.VarChar(1000)
+  reviewedById        String?                   @map("reviewed_by_id") @db.Uuid
+  reviewedAt          DateTime?                 @map("reviewed_at") @db.Timestamptz(3)
+  organizationId      String?                   @unique @map("organization_id") @db.Uuid
+  createdAt           DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  reviewedBy   User?                  @relation("OrganizationRequestReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  organization Organization?          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  documents    RegistrationDocument[]
+
+  @@index([status, createdAt])
+  @@map("organization_requests")
+}
+
+/// An uploaded file. The bytes live in private storage under `storageKey`.
+model RegistrationDocument {
+  id           String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId    String                   @map("request_id") @db.Uuid
+  kind         RegistrationDocumentKind
+  originalName String                   @map("original_name") @db.VarChar(255)
+  /// Detected from the file's content, not taken from the upload.
+  mimeType     String                   @map("mime_type") @db.VarChar(100)
+  sizeBytes    Int                      @map("size_bytes")
+  storageKey   String                   @unique @map("storage_key") @db.VarChar(100)
+  sha256       String                   @db.Char(64)
+  createdAt    DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  request OrganizationRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+  @@map("registration_documents")
 }
 
 // A user's role is defined per organization. At most one membership per user

@@ -92,6 +92,33 @@ nobody can pick their own role:
 
 New users register, choose an organization, and can sign in once an administrator approves them.
 
+### New organizations: registering with documents
+
+An organization that is not yet in the system registers itself at **Register your organization**
+(linked from the sign-in and register pages):
+
+1. It gives its details (name, proposed short code, PAN, registration number, address, phone, official
+   email), names a **contact person** and chooses their password.
+2. It uploads the required documents:
+
+   | Kind | Required | Optional |
+   |---|---|---|
+   | Utility / service provider | Registration certificate, PAN/VAT certificate, authorization letter, contact person's ID | Operating licence, other |
+   | Contractor | Registration certificate, PAN/VAT certificate, authorization letter, contact person's ID | Contractor licence, other |
+   | Government office | Official letter from the head of office, contact person's ID | PAN/VAT certificate, other |
+
+   The list lives in one place, `backend/src/organization-requests/registration-rules.ts`; change it to match
+   the adopting municipality's requirements.
+3. It receives a **reference number** (e.g. `OR-7KQ2XM`) and can check the status at **Check a request I sent**.
+4. An administrator reviews the request and its documents under **Offices & users**, then **approves** it
+   (the organization and the contact person's account are created; they can sign in straight away) or
+   **declines** it with a reason the applicant can read.
+
+Documents are PDF, JPG or PNG up to 5 MB each. The type is checked from the file's content, not its name.
+They are stored under random names in a private folder (`UPLOAD_DIR`, default `backend/storage/uploads`)
+that is never served to the web, and can only be opened by administrators. **Back this folder up with the
+database**, and treat it as personal data.
+
 ### Who approves a permit?
 
 **The municipality whose roads are dug up.** Each authority organization has a **jurisdiction**
@@ -176,6 +203,7 @@ All routes are under `/api/v1` and, except health, login and registration, need
 | Workflow | `POST /permits/:id/submit`, `start-review`, `approve`, `reject`, `request-modification`, `cancel`; `GET /permits/:id/history` |
 | Jurisdictions | `GET /jurisdictions` (boundaries for maps), `POST /jurisdictions/lookup` (who would approve), `PUT /organizations/:id/jurisdiction` (admin) |
 | Coordination notes | `GET /permits/:id/comments`, `POST /permits/:id/comments` |
+| Organization registration | `GET /organization-requests/requirements`, `POST /organization-requests` (multipart), `GET /organization-requests/status` (public); `GET /organization-requests`, `GET /organization-requests/:id`, `GET /organization-requests/:id/documents/:documentId`, `POST /organization-requests/:id/approve`, `POST /organization-requests/:id/decline` (admin) |
 | Conflicts | `POST /conflicts/check` (preview), `GET /conflicts`, `GET/PATCH /conflicts/:id`, `GET /permits/:id/conflicts`, `POST /permits/:id/conflicts/detect` |
 | Projects | `GET /projects`, `GET /projects/:id`, `POST/DELETE /projects/:id/assignments`, `POST /projects/:id/start`, `PATCH /projects/:id/progress`, `POST /projects/:id/complete`, `POST /projects/:id/verify-restoration` |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/:id/read`, `POST /notifications/read-all` |

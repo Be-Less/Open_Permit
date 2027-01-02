@@ -6,6 +6,7 @@ export const AUDIT_ENTITY_TYPES = [
   'permit',
   'conflict',
   'project',
+  'organization_request',
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
 
@@ -36,6 +37,9 @@ export const AuditAction = {
   ProjectRestorationVerified: 'project.restoration_verified',
   PermitAuthorityDecision: 'permit.authority_decision',
   PermitCommented: 'permit.commented',
+  OrganizationRequestSubmitted: 'organization_request.submitted',
+  OrganizationRequestApproved: 'organization_request.approved',
+  OrganizationRequestDeclined: 'organization_request.declined',
   ConflictDetected: 'conflict.detected',
   ConflictReclassified: 'conflict.reclassified',
   ConflictReopened: 'conflict.reopened',

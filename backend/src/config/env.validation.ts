@@ -127,6 +127,15 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   TRUST_PROXY?: string;
+
+  /**
+   * Folder for uploaded registration documents (identity papers,
+   * certificates). Must not be inside anything served to the web; back it up
+   * with the database. Relative paths are resolved from the working directory.
+   */
+  @IsString()
+  @MinLength(1)
+  UPLOAD_DIR: string = 'storage/uploads';
 }
 
 export function validateEnv(
