@@ -8,9 +8,10 @@ x-database-url: &database-url postgresql://openpermit:${POSTGRES_PASSWORD:?set P
 
 services:
   db:
-    image: postgis/postgis:17-3.5
-    # The image is published for x86-64 only (it runs emulated on ARM machines).
-    platform: linux/amd64
+    # PostgreSQL 17 + PostGIS 3, native on both x86-64 and ARM servers
+    # (e.g. Oracle Cloud's free Ampere machines). See postgis/Dockerfile.
+    build: ./postgis
+    image: openpermit-db:${TAG:-latest}
     restart: unless-stopped
     environment:
       POSTGRES_USER: openpermit
