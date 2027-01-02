@@ -18,6 +18,9 @@ only once.
 
 ---
 
+> **Deploying to a server?** See [deploy/README.md](deploy/README.md): Docker images, automatic HTTPS,
+> backups and restore, updates and a security checklist.
+
 ## Quick start
 
 Requirements: **Node.js 22+**, **Docker** (for PostgreSQL + PostGIS).

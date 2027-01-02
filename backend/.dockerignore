@@ -1,0 +1,11 @@
+# Only what the image build needs; never secrets or local data.
+node_modules
+dist
+coverage
+storage
+test
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
