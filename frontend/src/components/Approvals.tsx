@@ -3,6 +3,7 @@ import { get, post } from '../api/client';
 import type { Comment, Membership, Permit, PermitAuthority } from '../api/types';
 import { DECISION, formatDateTime, LEVEL } from '../lib/labels';
 import { useLoad } from '../lib/useLoad';
+import { useToast } from './Toasts';
 import { Badge, ErrorBox, Field, Loading } from './ui';
 
 export const approvers = (permit: Pick<Permit, 'authorities'>) =>
@@ -88,6 +89,7 @@ export function NotesSection({
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -96,6 +98,7 @@ export function NotesSection({
     try {
       await post(`/permits/${permitId}/comments`, { body: text.trim() });
       setText('');
+      toast({ title: '✓ Note sent', body: 'Everyone involved has been told.' });
       await notes.reload();
     } catch (e) {
       setError((e as Error).message);

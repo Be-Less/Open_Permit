@@ -260,3 +260,67 @@ export interface MemberRequest {
   createdAt: string;
   user: { id: string; name: string; email: string };
 }
+
+export type RegistrationDocumentKind =
+  | 'REGISTRATION_CERTIFICATE'
+  | 'PAN_VAT_CERTIFICATE'
+  | 'AUTHORIZATION_LETTER'
+  | 'CONTACT_ID'
+  | 'OPERATING_LICENSE'
+  | 'CONTRACTOR_LICENSE'
+  | 'OFFICIAL_LETTER'
+  | 'OTHER';
+export type RequestableType = 'UTILITY_PROVIDER' | 'AUTHORITY' | 'CONTRACTOR';
+export type OrganizationRequestStatus = 'PENDING' | 'APPROVED' | 'DECLINED';
+
+export interface RequirementDocument {
+  kind: RegistrationDocumentKind;
+  label: string;
+  maxFiles: number;
+}
+
+export interface RegistrationRequirements {
+  types: Record<RequestableType, { required: RequirementDocument[]; optional: RequirementDocument[]; panRequired: boolean }>;
+  maxFileBytes: number;
+  acceptedTypes: string[];
+}
+
+export interface OrganizationRequest {
+  id: string;
+  reference: string;
+  status: OrganizationRequestStatus;
+  type: RequestableType;
+  name: string;
+  code: string;
+  panNumber: string | null;
+  registrationNumber: string | null;
+  address: string;
+  phone: string;
+  officialEmail: string;
+  contactName: string;
+  contactPosition: string;
+  contactEmail: string;
+  reviewNote: string | null;
+  reviewedBy: { id: string; name: string } | null;
+  reviewedAt: string | null;
+  organizationId: string | null;
+  createdAt: string;
+  documents: {
+    id: string;
+    kind: RegistrationDocumentKind;
+    label: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256: string;
+  }[];
+}
+
+export interface RequestStatus {
+  reference: string;
+  status: OrganizationRequestStatus;
+  organizationName: string;
+  submittedAt: string;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+}

@@ -1,10 +1,22 @@
-import { useState } from 'react';
-import { get, patch, post, put } from '../api/client';
-import type { JurisdictionArea, JurisdictionLevel, MemberRequest, Organization, Paginated } from '../api/types';
+import { useEffect, useState } from 'react';
+import { get, openProtectedFile, patch, post, put } from '../api/client';
+import type {
+  JurisdictionArea,
+  JurisdictionLevel,
+  MemberRequest,
+  Organization,
+  OrganizationRequest,
+  OrganizationRequestStatus,
+  Paginated,
+} from '../api/types';
+import { Icon } from '../components/Icon';
 import { ShapesMap } from '../components/Maps';
 import { extractArea } from '../lib/geojson';
-import { ActionForm, Empty, ErrorBox, Field, Loading, Notice } from '../components/ui';
+import { useToast } from '../components/Toasts';
+import { ActionForm, Badge, Empty, ErrorBox, Field, Loading, Notice } from '../components/ui';
+import { formatBytes } from '../lib/format';
 import { formatDateTime, LEVEL, ORG_TYPE } from '../lib/labels';
+import { usePageTitle } from '../lib/usePageTitle';
 import { useLoad } from '../lib/useLoad';
 
 interface PendingRequest extends MemberRequest {
@@ -12,7 +24,7 @@ interface PendingRequest extends MemberRequest {
 }
 
 /** Join requests waiting for an administrator, across all organizations. */
-async function loadPending(): Promise<PendingRequest[]> {
+export async function loadPending(): Promise<PendingRequest[]> {
   const orgs = await get<Paginated<Organization>>('/organizations?limit=100');
   const perOrg = await Promise.all(
     orgs.data.map(async (org) => {
@@ -64,7 +76,7 @@ export function PendingRequests({ compact = false }: { compact?: boolean }) {
           ))}
         </ul>
       ) : (
-        <p className="muted">Nobody is waiting. 👍</p>
+        <p className="muted">Nobody is waiting.</p>
       )}
     </>
   );
@@ -72,6 +84,7 @@ export function PendingRequests({ compact = false }: { compact?: boolean }) {
 
 export function AdminPage() {
   const organizations = useLoad(() => get<Paginated<Organization>>('/organizations?limit=100&sortBy=name&sortOrder=asc'));
+  usePageTitle('Offices & users');
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: '', code: '', type: 'UTILITY_PROVIDER' });
   const [message, setMessage] = useState<string | null>(null);
@@ -80,6 +93,8 @@ export function AdminPage() {
     <>
       <h1>Offices & users</h1>
       {message && <Notice tone="success">{message}</Notice>}
+
+      <OrganizationRequests onChanged={() => organizations.reload()} />
 
       <section className="card">
         <h2>People waiting for approval</h2>
@@ -94,7 +109,7 @@ export function AdminPage() {
           <h2>Organizations</h2>
           {!creating && (
             <button className="btn btn-secondary" onClick={() => setCreating(true)}>
-              ➕ Add an organization
+              <Icon name="plus" /> Add an organization
             </button>
           )}
         </div>
@@ -287,6 +302,215 @@ function OfficesAndBoundaries({ onChanged }: { onChanged: (message: string) => v
           <ErrorBox message={fileError} />
           {area !== null && <Notice tone="success">Boundary read from the file. Press “Save area”.</Notice>}
         </ActionForm>
+      )}
+    </section>
+  );
+}
+
+const REQUEST_TABS: { status: OrganizationRequestStatus; label: string }[] = [
+  { status: 'PENDING', label: 'Waiting for review' },
+  { status: 'APPROVED', label: 'Approved' },
+  { status: 'DECLINED', label: 'Declined' },
+];
+
+const TYPE_NAME: Record<OrganizationRequest['type'], string> = {
+  UTILITY_PROVIDER: 'Utility / service provider',
+  CONTRACTOR: 'Contractor',
+  AUTHORITY: 'Government office',
+};
+
+/** New organizations asking to join, with their documents, for the administrator to decide. */
+function OrganizationRequests({ onChanged }: { onChanged: () => void }) {
+  const [tab, setTab] = useState<OrganizationRequestStatus>('PENDING');
+  const requests = useLoad(
+    () => get<Paginated<OrganizationRequest>>(`/organization-requests?status=${tab}&limit=50&sortOrder=asc`),
+    [tab],
+  );
+  const [deciding, setDeciding] = useState<{ id: string; action: 'approve' | 'decline' } | null>(null);
+  const [code, setCode] = useState('');
+  const [reason, setReason] = useState('');
+  const [openError, setOpenError] = useState<string | null>(null);
+  const toast = useToast();
+
+  // Arriving from a notice (/admin#requests): bring this section into view once it has loaded.
+  useEffect(() => {
+    if (requests.data && window.location.hash === '#requests') {
+      document.getElementById('requests')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [requests.data]);
+
+  async function open(request: OrganizationRequest, documentId: string) {
+    setOpenError(null);
+    try {
+      await openProtectedFile(`/organization-requests/${request.id}/documents/${documentId}`);
+    } catch (e) {
+      setOpenError((e as Error).message);
+    }
+  }
+
+  return (
+    <section className="card" id="requests">
+      <h2>New organizations asking to join</h2>
+      <p className="muted small">
+        Check each document against the details given, and contact the organization if anything is
+        unclear. Approving adds the organization and gives its contact person an account straight away.
+      </p>
+      <div className="filters" role="tablist">
+        {REQUEST_TABS.map((t) => (
+          <button
+            key={t.status}
+            role="tab"
+            aria-selected={tab === t.status}
+            className={`chip ${tab === t.status ? 'chip-on' : ''}`}
+            onClick={() => {
+              setTab(t.status);
+              setDeciding(null);
+            }}
+          >
+            {t.label}
+            {tab === t.status && requests.data ? <span className="chip-count">{requests.data.meta.total}</span> : null}
+          </button>
+        ))}
+      </div>
+      <ErrorBox message={requests.error ?? openError} />
+      {requests.loading && !requests.data ? (
+        <Loading />
+      ) : requests.data && requests.data.data.length > 0 ? (
+        <ul className="request-list">
+          {requests.data.data.map((r) => (
+            <li key={r.id} className="request">
+              <div className="request-head">
+                <div>
+                  <strong className="request-name">{r.name}</strong>
+                  <div className="meta">
+                    <span>{TYPE_NAME[r.type]}</span>
+                    <span>Code {r.code}</span>
+                    <span>Ref. {r.reference}</span>
+                    <span>Sent {formatDateTime(r.createdAt)}</span>
+                  </div>
+                </div>
+                {r.status === 'APPROVED' && <Badge tone="green">Approved</Badge>}
+                {r.status === 'DECLINED' && <Badge tone="red">Declined</Badge>}
+              </div>
+              <dl className="facts request-facts">
+                {r.panNumber && (
+                  <>
+                    <dt>PAN</dt>
+                    <dd>{r.panNumber}</dd>
+                  </>
+                )}
+                {r.registrationNumber && (
+                  <>
+                    <dt>Registration no.</dt>
+                    <dd>{r.registrationNumber}</dd>
+                  </>
+                )}
+                <dt>Office</dt>
+                <dd>
+                  {r.address} · {r.phone} · <a href={`mailto:${r.officialEmail}`}>{r.officialEmail}</a>
+                </dd>
+                <dt>Contact person</dt>
+                <dd>
+                  {r.contactName}, {r.contactPosition} · {r.contactEmail}
+                </dd>
+                {r.reviewedBy && (
+                  <>
+                    <dt>Decided</dt>
+                    <dd>
+                      {r.reviewedBy.name}, {formatDateTime(r.reviewedAt!)}
+                    </dd>
+                  </>
+                )}
+                {r.reviewNote && (
+                  <>
+                    <dt>Reason</dt>
+                    <dd>{r.reviewNote}</dd>
+                  </>
+                )}
+              </dl>
+              <ul className="doc-chips">
+                {r.documents.map((d) => (
+                  <li key={d.id}>
+                    <button type="button" className="doc-chip" onClick={() => open(r, d.id)} title={d.originalName}>
+                      <Icon name="file" size={18} />
+                      <span>
+                        <strong>{d.label}</strong>
+                        <small>
+                          {d.mimeType === 'application/pdf' ? 'PDF' : d.mimeType === 'image/png' ? 'PNG' : 'JPG'} ·{' '}
+                          {formatBytes(d.sizeBytes)}
+                        </small>
+                      </span>
+                      <Icon name="arrowRight" size={16} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {r.status === 'PENDING' && deciding?.id !== r.id && (
+                <div className="row wrap">
+                  <button
+                    className="btn btn-primary btn-small"
+                    onClick={() => {
+                      setDeciding({ id: r.id, action: 'approve' });
+                      setCode(r.code);
+                    }}
+                  >
+                    <Icon name="check" size={18} /> Approve
+                  </button>
+                  <button
+                    className="btn btn-danger-outline btn-small"
+                    onClick={() => {
+                      setDeciding({ id: r.id, action: 'decline' });
+                      setReason('');
+                    }}
+                  >
+                    <Icon name="x" size={18} /> Decline
+                  </button>
+                </div>
+              )}
+              {deciding?.id === r.id && deciding.action === 'approve' && (
+                <ActionForm
+                  title={`Approve ${r.name}?`}
+                  explanation={`This adds the organization and creates an account for ${r.contactName} (${r.contactEmail}), who can sign in straight away.${r.type === 'AUTHORITY' ? ' For a government office, set its area afterwards in “Government offices and their areas” below.' : ''}`}
+                  submitLabel="Approve and add"
+                  onCancel={() => setDeciding(null)}
+                  onSubmit={async () => {
+                    await post(`/organization-requests/${r.id}/approve`, code.trim() && code.trim() !== r.code ? { code: code.trim() } : {});
+                    setDeciding(null);
+                    toast({ title: `✓ ${r.name} added`, body: `${r.contactName} can sign in now.` });
+                    await requests.reload();
+                    onChanged();
+                  }}
+                >
+                  <Field label="Short code" hint="Change it only if the proposed code is already taken.">
+                    <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+                  </Field>
+                </ActionForm>
+              )}
+              {deciding?.id === r.id && deciding.action === 'decline' && (
+                <ActionForm
+                  title={`Decline ${r.name}?`}
+                  explanation="The applicant sees your reason when they check their request and can send a new one."
+                  submitLabel="Decline"
+                  danger
+                  onCancel={() => setDeciding(null)}
+                  onSubmit={async () => {
+                    await post(`/organization-requests/${r.id}/decline`, { reason: reason.trim() });
+                    setDeciding(null);
+                    toast({ title: 'Request declined', body: 'The applicant can see why.', tone: 'info' });
+                    await requests.reload();
+                  }}
+                >
+                  <Field label="Why is it declined?" hint="Be specific, e.g. “The authorization letter is not signed.”">
+                    <textarea rows={3} required minLength={10} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+                  </Field>
+                </ActionForm>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty>{tab === 'PENDING' ? 'No organizations are waiting.' : 'Nothing here yet.'}</Empty>
       )}
     </section>
   );

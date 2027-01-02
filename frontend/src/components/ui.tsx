@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { PermitStatus, Severity } from '../api/types';
 import { SEVERITY, STATUS, type Tone } from '../lib/labels';
+import { Icon } from './Icon';
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
@@ -14,7 +15,7 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
   const s = SEVERITY[severity];
   return (
     <Badge tone={s.tone}>
-      {s.icon} {s.label}
+      <Icon name={s.icon} size={15} /> {s.label}
     </Badge>
   );
 }
@@ -34,12 +35,24 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'success' 
   return <div className={`alert alert-${tone}`}>{children}</div>;
 }
 
+/** Grey placeholder lines that shimmer while content loads. */
 export function Loading({ what = 'Loading' }: { what?: string }) {
-  return <p className="muted">{what}…</p>;
+  return (
+    <div className="skeleton" role="status" aria-label={`${what}…`}>
+      <span />
+      <span />
+      <span />
+    </div>
+  );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="empty">{children}</div>;
+  return (
+    <div className="empty">
+      <Icon name="checkCircle" size={28} />
+      <span>{children}</span>
+    </div>
+  );
 }
 
 export function ProgressBar({ percent }: { percent: number }) {
@@ -105,6 +118,26 @@ export function ActionForm({
   );
 }
 
+/** A password box with a Show / Hide button, so people can check what they typed. */
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [shown, setShown] = useState(false);
+  return (
+    <span className="password-box">
+      <input {...props} type={shown ? 'text' : 'password'} />
+      <button
+        type="button"
+        className="password-toggle"
+        aria-label={shown ? 'Hide password' : 'Show password'}
+        aria-pressed={shown}
+        onClick={() => setShown((now) => !now)}
+      >
+        <Icon name={shown ? 'eyeOff' : 'eye'} size={18} />
+        {shown ? 'Hide' : 'Show'}
+      </button>
+    </span>
+  );
+}
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="field">
@@ -112,5 +145,18 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
       {children}
       {hint && <span className="field-hint">{hint}</span>}
     </label>
+  );
+}
+
+/** The numbered progress line at the top of a multi-step form. */
+export function Steps({ names, step }: { names: string[]; step: number }) {
+  return (
+    <ol className="steps">
+      {names.map((name, i) => (
+        <li key={name} className={i + 1 === step ? 'on' : i + 1 < step ? 'done' : ''}>
+          <span>{i + 1 < step ? '✓' : i + 1}</span> {name}
+        </li>
+      ))}
+    </ol>
   );
 }

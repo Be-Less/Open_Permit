@@ -12,7 +12,10 @@ import type {
 } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { approvers, myPendingOffices, NotesSection, OfficesPanel, waitingFor } from '../components/Approvals';
+import { Icon } from '../components/Icon';
 import { ShapesMap } from '../components/Maps';
+import { useToast } from '../components/Toasts';
+import { Tracker } from '../components/Tracker';
 import {
   ActionForm,
   Badge,
@@ -30,16 +33,29 @@ import {
   formatDate,
   formatDateTime,
   formatMeters,
+  HISTORY_EVENT,
   STATUS,
   WORK_TYPE,
 } from '../lib/labels';
+import { usePageTitle } from '../lib/usePageTitle';
 import { useLoad } from '../lib/useLoad';
+import { scheduleNote } from '../lib/when';
+import { WORK_ICON } from '../lib/workTypes';
 
 /** Actions that need more information first, and what to ask for. */
 const NEEDS_FORM: Partial<Record<WorkflowAction, { field: 'comments' | 'reason'; label: string; hint: string }>> = {
   reject: { field: 'comments', label: 'Why is it rejected?', hint: 'The applicant will see this.' },
   requestModification: { field: 'comments', label: 'What needs to change?', hint: 'Be specific, the applicant will see this.' },
   cancel: { field: 'reason', label: 'Why are you cancelling?', hint: 'For the record.' },
+};
+
+/** What the pop-up says after each action. */
+const DONE: Partial<Record<WorkflowAction, string>> = {
+  submit: 'Sent to the municipality',
+  approve: 'Approved. The applicant has been told.',
+  reject: 'Rejected. The applicant has been told.',
+  requestModification: 'Changes asked for. The applicant has been told.',
+  cancel: 'Application withdrawn',
 };
 
 const ROUTE_FOR: Partial<Record<WorkflowAction, string>> = {
@@ -72,16 +88,19 @@ export function PermitDetailPage() {
   const [text, setText] = useState('');
   const [conditions, setConditions] = useState('');
   const [override, setOverride] = useState('');
-  const [message, setMessage] = useState<string | null>(flash ?? null);
+  const [message] = useState<string | null>(flash ?? null);
+  const toast = useToast();
 
   function reloadAll(note?: string) {
     setOpenAction(null);
     setText('');
-    if (note) setMessage(note);
+    if (note) toast({ title: note });
     void permit.reload();
     void conflicts.reload();
     void history.reload();
   }
+
+  usePageTitle(permit.data ? `${permit.data.projectName} (${permit.data.permitNumber})` : 'Application');
 
   if (permit.loading && !permit.data) return <Loading />;
   if (!permit.data) return <ErrorBox message={permit.error ?? 'Permit not found'} />;
@@ -111,15 +130,17 @@ export function PermitDetailPage() {
       await post(`/permits/${id}/start-review`);
     }
     await post(`/permits/${id}/${ROUTE_FOR[action]}`, body);
-    reloadAll(`Done: ${ACTION[action].toLowerCase()}.`);
+    reloadAll(`✓ ${DONE[action] ?? `Done: ${ACTION[action].toLowerCase()}`}`);
   }
 
-  // Plain words on what the application is waiting for.
-  const statusHelp =
+  // Plain words on where the application stands, from the reader's side.
+  const approvedBy = approvers(p).filter((a) => a.decision === 'APPROVED').map((a) => a.name);
+  const decides = myOfficesPending.length > 0 || (has('ADMIN') && isReviewer);
+  const headline =
     (p.status === 'SUBMITTED' || p.status === 'UNDER_REVIEW') && waiting.length > 0
-      ? approvers(p).some((a) => a.decision === 'APPROVED')
-        ? `Approved by ${approvers(p).filter((a) => a.decision === 'APPROVED').map((a) => a.name).join(', ')}. Still waiting for ${waiting.join(' and ')}.`
-        : `Waiting for ${waiting.join(' and ')} to review it.`
+      ? decides
+        ? 'Your office’s decision is needed.'
+        : `Waiting for ${waiting.join(' and ')} to decide.${approvedBy.length ? ` Already approved by ${approvedBy.join(', ')}.` : ''}`
       : STATUS[p.status].help;
 
   return (
@@ -129,28 +150,68 @@ export function PermitDetailPage() {
       </p>
       {message && <Notice tone="success">{message}</Notice>}
 
-      <div className="page-head">
-        <div>
-          <h1>{p.projectName}</h1>
-          <p className="muted">
-            Permit {p.permitNumber} · {p.applicantOrganization.name}
-          </p>
+      <header className="card permit-head">
+        <div className="permit-head-top">
+          <span className="work-avatar work-avatar-lg" title={WORK_TYPE[p.workType]}>
+            <Icon name={WORK_ICON[p.workType]} size={28} />
+          </span>
+          <div className="grow">
+            <h1>{p.projectName}</h1>
+            <p className="muted">Permit {p.permitNumber}</p>
+          </div>
+          <StatusBadge status={p.status} />
         </div>
-        <StatusBadge status={p.status} />
-      </div>
-      <Notice>{statusHelp}</Notice>
-      {isReviewer && myOfficesPending.length === 0 && !has('ADMIN') && waiting.length > 0 && (
-        <Notice tone="success">Your office has recorded its decision. Still waiting for {waiting.join(' and ')}.</Notice>
-      )}
+        <ul className="fact-chips">
+          <li>
+            <Icon name="calendar" size={17} /> {formatDate(p.startDate)} – {formatDate(p.endDate)}
+            {!['COMPLETED', 'REJECTED', 'CANCELLED'].includes(p.status) && (
+              <strong> · {scheduleNote(p.startDate, p.endDate)}</strong>
+            )}
+          </li>
+          {p.totalLengthMeters ? (
+            <li>
+              <Icon name="ruler" size={17} /> {formatMeters(p.totalLengthMeters)}
+            </li>
+          ) : null}
+          <li>
+            <Icon name={WORK_ICON[p.workType]} size={17} /> {WORK_TYPE[p.workType]}
+          </li>
+          <li>
+            <Icon name="mapPin" size={17} /> {p.roadName}
+          </li>
+          <li>
+            <Icon name="building" size={17} /> {p.applicantOrganization.name} ({p.createdBy.name})
+          </li>
+          {p.submittedAt && (
+            <li>
+              <Icon name="clock" size={17} /> Sent {formatDateTime(p.submittedAt)}
+            </li>
+          )}
+        </ul>
+        {p.description && <p className="permit-notes">“{p.description}”</p>}
+        <Tracker status={p.status} />
+      </header>
+      <section className="card status-card">
+        <p className="lead">{headline}</p>
+        {p.authorities.length > 0 && <OfficesPanel permit={p} />}
+      </section>
 
       {(actions.length > 0 || canEdit || project.data) && (
-        <section className="card">
-          <h2>What can you do now?</h2>
+        <section className={`card ${decides ? 'decide-card' : ''}`}>
+          <h2>{decides ? 'Your decision' : 'What you can do'}</h2>
+          {decides && openCritical.length > 0 && !openAction && (
+            <Notice tone="warning">
+              <strong>First settle the clash below.</strong> This work is planned at the same place and time
+              as {[...new Set(openCritical.map((c) => c.otherPermit?.applicantOrganization.name).filter(Boolean))].join(' and ')}.
+              Agree how they share the road (for example one trench), mark it <em>Settled</em>, then approve.{' '}
+              <a href="#clashes">Go to the clash ↓</a>
+            </Notice>
+          )}
           {!openAction && (
             <div className="row wrap">
               {canEdit && (
                 <Link to={`/permits/${id}/edit`} className="btn btn-secondary">
-                  ✏️ Edit application
+                  <Icon name="pencil" size={18} /> Edit application
                 </Link>
               )}
               {actions.map((action) => (
@@ -164,7 +225,7 @@ export function PermitDetailPage() {
               ))}
               {project.data && (
                 <Link to={`/projects/${project.data.id}`} className="btn btn-secondary">
-                  🚧 Go to the road work page
+                  <Icon name="cone" size={18} /> Go to the road work page
                 </Link>
               )}
             </div>
@@ -188,7 +249,7 @@ export function PermitDetailPage() {
             <ActionForm
               title="Approve this permit"
               explanation="Approving lets the applicant start work once they assign a contractor."
-              submitLabel="✅ Approve"
+              submitLabel="Approve"
               onCancel={() => setOpenAction(null)}
               onSubmit={() =>
                 run('approve', {
@@ -203,9 +264,9 @@ export function PermitDetailPage() {
               {openCritical.length > 0 && (
                 <>
                   <Notice tone="warning">
-                    ⛔ There {openCritical.length === 1 ? 'is' : 'are'} {openCritical.length} serious clash
-                    {openCritical.length === 1 ? '' : 'es'} not handled yet (see below). Either mark them as
-                    handled first, or explain here why approving anyway is justified.
+                    {openCritical.length === 1 ? 'A clash is' : `${openCritical.length} clashes are`} not settled
+                    yet. Settle {openCritical.length === 1 ? 'it' : 'them'} first, or explain here why the work
+                    should be approved anyway (this is recorded).
                   </Notice>
                   <Field label="Why approve anyway? (at least 20 characters)">
                     <textarea rows={2} value={override} onChange={(e) => setOverride(e.target.value)} />
@@ -220,7 +281,7 @@ export function PermitDetailPage() {
               title={`${ACTION[openAction]}?`}
               explanation={
                 openAction === 'submit'
-                  ? 'The city will be told and the application can no longer be changed while it is reviewed.'
+                  ? 'The municipality will be told. You cannot change the application while it decides.'
                   : undefined
               }
               submitLabel={`Yes, ${ACTION[openAction].toLowerCase()}`}
@@ -231,65 +292,26 @@ export function PermitDetailPage() {
         </section>
       )}
 
-      <div className="grid-2">
-        <section className="card">
-          <h2>Where</h2>
-          <ShapesMap
-            shapes={(p.geometries ?? []).map((g) => ({ geometry: g.geometry, color: '#1d4ed8', label: g.label ?? p.roadName }))}
-            markers={(conflicts.data ?? [])
-              .filter((c) => c.location)
-              .map((c) => ({ geometry: c.location!, label: `Clash with ${c.otherPermit?.permitNumber}` }))}
-          />
-          <p className="muted small">Blue: this work. Red circles: places where it clashes with other work.</p>
-        </section>
-        <section className="card">
-          <h2>Details</h2>
-          <dl className="facts">
-            <dt>Type of work</dt>
-            <dd>{WORK_TYPE[p.workType]}</dd>
-            <dt>Road</dt>
-            <dd>{p.roadName}</dd>
-            <dt>Dates</dt>
-            <dd>
-              {formatDate(p.startDate)} – {formatDate(p.endDate)}
-            </dd>
-            {p.totalLengthMeters ? (
-              <>
-                <dt>Length</dt>
-                <dd>{formatMeters(p.totalLengthMeters)}</dd>
-              </>
-            ) : null}
-            <dt>Applied by</dt>
-            <dd>
-              {p.createdBy.name}, {p.applicantOrganization.name}
-            </dd>
-            {p.submittedAt && (
-              <>
-                <dt>Sent on</dt>
-                <dd>{formatDateTime(p.submittedAt)}</dd>
-              </>
-            )}
-            {p.description && (
-              <>
-                <dt>Notes</dt>
-                <dd>{p.description}</dd>
-              </>
-            )}
-          </dl>
-        </section>
-      </div>
+      {(conflicts.data ?? []).length > 0 && (
+        <ConflictsSection
+          conflicts={conflicts.data ?? []}
+          canManage={approvesThis}
+          onChanged={() => reloadAll('✓ Clash updated')}
+          onOpenPermit={(otherId) => navigate(`/permits/${otherId}`)}
+        />
+      )}
 
       <section className="card">
-        <h2>Who decides</h2>
-        <OfficesPanel permit={p} />
+        <h2>Where</h2>
+        <ShapesMap
+          height={420}
+          shapes={(p.geometries ?? []).map((g) => ({ geometry: g.geometry, color: '#1d4ed8', label: g.label ?? p.roadName }))}
+          markers={(conflicts.data ?? [])
+            .filter((c) => c.location)
+            .map((c) => ({ geometry: c.location!, label: `Clash with ${c.otherPermit?.permitNumber}` }))}
+        />
+        <p className="muted small">Blue: this work. Red circles: places where it clashes with other work.</p>
       </section>
-
-      <ConflictsSection
-        conflicts={conflicts.data ?? []}
-        canManage={approvesThis}
-        onChanged={() => reloadAll('Clash updated.')}
-        onOpenPermit={(otherId) => navigate(`/permits/${otherId}`)}
-      />
 
       {p.status !== 'DRAFT' && <NotesSection permitId={id} />}
 
@@ -299,7 +321,7 @@ export function PermitDetailPage() {
           <ol className="timeline">
             {history.data.statusHistory.map((h, i) => (
               <li key={i}>
-                <strong>{h.fromStatus ? STATUS[h.toStatus].label : 'Created'}</strong>{' '}
+                <strong>{h.fromStatus ? HISTORY_EVENT[h.toStatus] : 'Created'}</strong>{' '}
                 <span className="muted">
                   by {h.actor.name}, {formatDateTime(h.createdAt)}
                 </span>
@@ -350,15 +372,16 @@ function ConflictsSection({
   }
 
   return (
-    <section className="card">
-      <h2>Clashes with other work ({conflicts.length})</h2>
+    <section className="card" id="clashes">
+      <h2>Other work at the same place ({conflicts.length})</h2>
       {conflicts.length === 0 ? (
-        <p className="muted">✅ No other work clashes with this one.</p>
+        <p className="muted">No other work clashes with this one.</p>
       ) : (
         <>
           <p className="muted small">
-            Other work planned at or near the same place. Coordinating, for example sharing one trench,
-            means the road is dug up only once.
+            {canManage
+              ? 'Before approving, agree with the departments how they share the road (for example one trench, or different dates), then mark the clash as settled.'
+              : 'The municipality will coordinate this. You can write to the other department to agree, for example, on sharing one trench.'}
           </p>
           <ErrorBox message={error} />
           <ul className="list">
@@ -398,7 +421,10 @@ function ConflictsSection({
                         void update(c.id, editing.status, notes);
                       }}
                     >
-                      <Field label={editing.status === 'RESOLVED' ? 'How was it resolved?' : 'Why is it not a real problem?'}>
+                      <Field
+                        label={editing.status === 'RESOLVED' ? 'How was it settled?' : 'Why is it not a problem?'}
+                        hint={editing.status === 'RESOLVED' ? 'For example: “Telecom lays its duct in the water trench, same dates.”' : 'For example: “The other work is on the far side of the road.”'}
+                      >
                         <textarea rows={2} required minLength={5} value={notes} onChange={(e) => setNotes(e.target.value)} />
                       </Field>
                       <div className="row">
@@ -416,7 +442,7 @@ function ConflictsSection({
                         className="btn btn-secondary btn-small"
                         onClick={() => setTalkingTo(talkingTo === c.id ? null : c.id)}
                       >
-                        💬 {talkingTo === c.id ? 'Hide notes' : `Write to ${c.otherPermit.applicantOrganization.name}`}
+                        <Icon name="message" size={18} /> {talkingTo === c.id ? 'Hide notes' : `Write to ${c.otherPermit.applicantOrganization.name}`}
                       </button>
                     </div>
                   )}
@@ -430,24 +456,19 @@ function ConflictsSection({
 
                   {canManage && editing?.id !== c.id && (
                     <div className="row wrap">
-                      {c.status === 'OPEN' && (
-                        <button className="btn btn-secondary btn-small" onClick={() => update(c.id, 'ACKNOWLEDGED')}>
-                          I'm handling it
-                        </button>
+                      {c.status !== 'RESOLVED' && c.status !== 'DISMISSED' && (
+                        <>
+                          <button className="btn btn-primary btn-small" onClick={() => setEditing({ id: c.id, status: 'RESOLVED' })}>
+                            ✓ Settled
+                          </button>
+                          <button className="btn btn-ghost btn-small" onClick={() => setEditing({ id: c.id, status: 'DISMISSED' })}>
+                            Not a problem
+                          </button>
+                        </>
                       )}
-                      {c.status !== 'RESOLVED' && (
-                        <button className="btn btn-secondary btn-small" onClick={() => setEditing({ id: c.id, status: 'RESOLVED' })}>
-                          Mark as resolved
-                        </button>
-                      )}
-                      {c.status !== 'DISMISSED' && (
-                        <button className="btn btn-ghost btn-small" onClick={() => setEditing({ id: c.id, status: 'DISMISSED' })}>
-                          Not a real problem
-                        </button>
-                      )}
-                      {c.status !== 'OPEN' && (
+                      {(c.status === 'RESOLVED' || c.status === 'DISMISSED') && (
                         <button className="btn btn-ghost btn-small" onClick={() => update(c.id, 'OPEN')}>
-                          Reopen
+                          Undo
                         </button>
                       )}
                     </div>

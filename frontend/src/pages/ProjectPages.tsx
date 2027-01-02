@@ -14,6 +14,8 @@ import {
   ProgressBar,
   StatusBadge,
 } from '../components/ui';
+import { Icon } from '../components/Icon';
+import { usePageTitle } from '../lib/usePageTitle';
 import { formatDate, formatDateTime, PROJECT_ACTION, RESTORATION } from '../lib/labels';
 import { useLoad } from '../lib/useLoad';
 
@@ -21,13 +23,14 @@ const todayIso = () => new Date().toLocaleDateString('en-CA');
 
 export function ProjectsPage() {
   const { has } = useAuth();
+  usePageTitle(has('CONTRACTOR') ? 'My jobs' : 'Approved work');
   const { data, error, loading } = useLoad(() =>
     get<Paginated<Project>>('/projects?limit=100&sortBy=updatedAt'),
   );
 
   return (
     <>
-      <h1>{has('CONTRACTOR') ? 'My jobs' : 'Road work'}</h1>
+      <h1>{has('CONTRACTOR') ? 'My jobs' : 'Approved work'}</h1>
       <p className="muted">Approved permits and the work being done on them.</p>
       <ErrorBox message={error} />
       {loading ? (
@@ -66,6 +69,7 @@ export function ProjectsPage() {
 type OpenForm = 'assign' | 'progress' | 'complete' | 'verify' | null;
 
 export function ProjectDetailPage() {
+  usePageTitle('Road work');
   const { id } = useParams() as { id: string };
   const project = useLoad(() => get<Project>(`/projects/${id}`), [id]);
   const permit = useLoad(
@@ -101,7 +105,7 @@ export function ProjectDetailPage() {
   return (
     <>
       <p className="breadcrumb">
-        <Link to="/">Home</Link> › <Link to="/projects">Road work</Link> › {p.permit.permitNumber}
+        <Link to="/">Home</Link> › <Link to="/projects">Approved work</Link> › {p.permit.permitNumber}
       </p>
       {message && <Notice tone="success">{message}</Notice>}
       <div className="page-head">
@@ -149,11 +153,11 @@ export function ProjectDetailPage() {
               {can('startWork') &&
                 (todayIso() < p.permit.startDate ? (
                   <button className="btn btn-primary" disabled title="The permit does not allow work before this date">
-                    🚧 Work can start on {formatDate(p.permit.startDate)}
+                    Work can start on {formatDate(p.permit.startDate)}
                   </button>
                 ) : (
                   <button className="btn btn-primary" onClick={() => quick(() => post(`/projects/${id}/start`), 'Work started today.')}>
-                    🚧 {PROJECT_ACTION.startWork} today
+                    <Icon name="cone" /> {PROJECT_ACTION.startWork} today
                   </button>
                 ))}
               {can('updateProgress') && (
@@ -168,7 +172,7 @@ export function ProjectDetailPage() {
               )}
               {can('verifyRestoration') && (
                 <button className="btn btn-primary" onClick={() => setOpen('verify')}>
-                  ✅ {PROJECT_ACTION.verifyRestoration}
+                  <Icon name="checkCircle" /> {PROJECT_ACTION.verifyRestoration}
                 </button>
               )}
               {can('removeContractor') &&
@@ -317,7 +321,7 @@ function VerifyForm({ projectId, onDone, onCancel }: FormProps & { projectId: st
     <ActionForm
       title="Confirm the road is properly restored"
       explanation="Only confirm after the road has been inspected."
-      submitLabel="✅ Confirm"
+      submitLabel="Confirm"
       onCancel={onCancel}
       onSubmit={async () => {
         await post(`/projects/${projectId}/verify-restoration`, notes.trim() ? { notes: notes.trim() } : {});

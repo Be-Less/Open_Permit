@@ -11,10 +11,13 @@ import type {
   Permit,
   WorkType,
 } from '../api/types';
+import { Icon } from '../components/Icon';
 import { DrawRouteMap, type MapShape } from '../components/Maps';
-import { ErrorBox, Field, Loading, Notice, SeverityBadge } from '../components/ui';
+import { ErrorBox, Field, Loading, Notice, SeverityBadge, Steps } from '../components/ui';
 import { explainConflict, formatDate, formatMeters, WORK_TYPE } from '../lib/labels';
 import { lineFromPoints, routeLengthMeters, type LatLng } from '../lib/geo';
+import { useDebounced } from '../lib/useDebounced';
+import { usePageTitle } from '../lib/usePageTitle';
 
 interface Details {
   projectName: string;
@@ -37,18 +40,12 @@ const EMPTY: Details = {
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 
 /** Step indicator: 1 What -> 2 Where -> 3 Check & send */
-function Steps({ step }: { step: number }) {
-  const names = ['What work?', 'Where?', 'Check & send'];
-  return (
-    <ol className="steps">
-      {names.map((name, i) => (
-        <li key={name} className={i + 1 === step ? 'on' : i + 1 < step ? 'done' : ''}>
-          <span>{i + 1 < step ? '✓' : i + 1}</span> {name}
-        </li>
-      ))}
-    </ol>
-  );
+interface LiveCheck {
+  approvers: string[];
+  serious: number;
+  nearby: number;
 }
+
 
 /**
  * Apply for a permit (or edit one that is a draft / has changes requested).
@@ -73,6 +70,8 @@ export function PermitFormPage() {
   const [areas, setAreas] = useState<JurisdictionArea[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState<LiveCheck | 'checking' | null>(null);
+  const settledPoints = useDebounced(points, 600);
 
   // Editing: load the existing permit.
   useEffect(() => {
@@ -123,6 +122,38 @@ export function PermitFormPage() {
       )
       .catch(() => setNearby([]));
   }, [step, id]);
+
+  // Check the route as it is drawn: who would decide, and any clashes.
+  useEffect(() => {
+    if (step !== 2 || keptGeometries || settledPoints.length < 2) {
+      setLive(null);
+      return;
+    }
+    let active = true;
+    setLive('checking');
+    const geometries = [{ geometry: lineFromPoints(settledPoints) }];
+    Promise.all([
+      post<{ conflicts: ConflictFinding[] }>('/conflicts/check', {
+        startDate: details.startDate,
+        endDate: details.endDate,
+        geometries,
+        ...(id && { excludePermitId: id }),
+      }),
+      post<{ approvers: RoutedAuthority[] }>('/jurisdictions/lookup', { geometries }),
+    ])
+      .then(([check, route]) => {
+        if (!active) return;
+        setLive({
+          approvers: route.approvers.map((a) => a.name),
+          serious: check.conflicts.filter((c) => c.severity === 'CRITICAL').length,
+          nearby: check.conflicts.filter((c) => c.severity !== 'CRITICAL').length,
+        });
+      })
+      .catch(() => active && setLive(null));
+    return () => {
+      active = false;
+    };
+  }, [settledPoints, step, keptGeometries, details.startDate, details.endDate, id]);
 
   const set = (key: keyof Details) => (e: { target: { value: string } }) =>
     setDetails({ ...details, [key]: e.target.value });
@@ -197,12 +228,14 @@ export function PermitFormPage() {
     }
   }
 
+  usePageTitle(editing ? 'Edit application' : 'Apply for a permit');
+
   if (!loaded) return error ? <ErrorBox message={error} /> : <Loading />;
 
   return (
     <>
       <h1>{editing ? 'Edit application' : 'Apply for a permit'}</h1>
-      <Steps step={step} />
+      <Steps names={['What work?', 'Where?', 'Check & send']} step={step} />
 
       {step === 1 && (
         <section className="card">
@@ -271,7 +304,7 @@ export function PermitFormPage() {
         <section className="card">
           <h2>Where will you dig?</h2>
           <Notice>
-            👆 <strong>Click on the map along the road</strong> where the digging will happen. Each
+            <Icon name="pointer" /> <strong>Click on the map along the road</strong> where the digging will happen. Each
             click adds a point; you need at least two. Drag the map to move around, scroll to zoom.
             Grey dashed lines are other planned work.
           </Notice>
@@ -290,12 +323,38 @@ export function PermitFormPage() {
               {points.length > 1 && ` · about ${formatMeters(routeLengthMeters(points))} long`}
             </span>
             <button className="btn btn-ghost btn-small" disabled={points.length === 0} onClick={() => setPoints(points.slice(0, -1))}>
-              ↩ Undo last point
+              <Icon name="undo" size={18} /> Undo last point
             </button>
             <button className="btn btn-ghost btn-small" disabled={points.length === 0} onClick={() => setPoints([])}>
               Start over
             </button>
           </div>
+          {points.length >= 2 && (
+            <div className="live-check" aria-live="polite">
+              {live === 'checking' || live === null ? (
+                <span className="live-item muted">
+                  <Icon name="clock" size={18} /> Checking this route…
+                </span>
+              ) : (
+                <>
+                  <span className={`live-item ${live.approvers.length ? 'live-ok' : 'live-bad'}`}>
+                    <Icon name="building" size={18} />{' '}
+                    {live.approvers.length
+                      ? `Will be decided by ${live.approvers.join(' and ')}`
+                      : 'No municipality in this system covers this route'}
+                  </span>
+                  <span className={`live-item ${live.serious ? 'live-bad' : live.nearby ? 'live-warn' : 'live-ok'}`}>
+                    <Icon name={live.serious ? 'stop' : live.nearby ? 'alert' : 'checkCircle'} size={18} />{' '}
+                    {live.serious
+                      ? `${live.serious} serious clash${live.serious === 1 ? '' : 'es'} with other work`
+                      : live.nearby
+                        ? `Other work nearby (${live.nearby})`
+                        : 'No clashes with other work'}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           <ErrorBox message={error} />
           <div className="row">
             <button className="btn btn-ghost" onClick={() => setStep(1)}>
@@ -356,7 +415,7 @@ export function PermitFormPage() {
           )}
 
           {findings.length === 0 ? (
-            <Notice tone="success">✅ Good news: no other work is planned here at the same time.</Notice>
+            <Notice tone="success">Good news: no other work is planned here at the same time.</Notice>
           ) : (
             <>
               <Notice tone="warning">

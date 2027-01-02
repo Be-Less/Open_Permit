@@ -1,6 +1,7 @@
 // Everyday wording for everything the API names in code. The UI never shows
 // raw values like REQUESTED_MODIFICATION to people.
 
+import type { IconName } from '../components/Icon';
 import type {
   AuthorityDecision,
   ConflictFinding,
@@ -23,12 +24,12 @@ export const STATUS: Record<PermitStatus, { label: string; tone: Tone; help: str
     help: 'Only your organization can see this. Send it for review when it is ready.',
   },
   SUBMITTED: {
-    label: 'Sent for review',
+    label: 'Waiting for approval',
     tone: 'blue',
     help: 'Waiting for the municipality to review it.',
   },
   UNDER_REVIEW: {
-    label: 'Being reviewed',
+    label: 'Waiting for approval',
     tone: 'blue',
     help: 'The municipality is reviewing it.',
   },
@@ -86,18 +87,31 @@ export const DECISION: Record<AuthorityDecision, { label: string; tone: Tone }> 
   MODIFICATION_REQUESTED: { label: 'Asked for changes', tone: 'amber' },
 };
 
-export const SEVERITY: Record<Severity, { label: string; tone: Tone; icon: string }> = {
-  CRITICAL: { label: 'Same place, same time', tone: 'red', icon: '⛔' },
-  WARNING: { label: 'Very close, same time', tone: 'amber', icon: '⚠️' },
-  COORDINATION: { label: 'Same place, different time: a chance to dig once', tone: 'blue', icon: '🤝' },
-  INFO: { label: 'Nearby, different time', tone: 'grey', icon: 'ℹ️' },
+export const SEVERITY: Record<Severity, { label: string; tone: Tone; icon: IconName }> = {
+  CRITICAL: { label: 'Same place, same time', tone: 'red', icon: 'stop' },
+  WARNING: { label: 'Very close, same time', tone: 'amber', icon: 'alert' },
+  COORDINATION: { label: 'Same place, different time: a chance to dig once', tone: 'blue', icon: 'link' },
+  INFO: { label: 'Nearby, different time', tone: 'grey', icon: 'info' },
+};
+
+/** How each step reads in a permit's history ("… by Hari Karki"). */
+export const HISTORY_EVENT: Record<PermitStatus, string> = {
+  DRAFT: 'Created',
+  SUBMITTED: 'Sent to the municipality',
+  UNDER_REVIEW: 'Opened by the municipality',
+  REQUESTED_MODIFICATION: 'Changes asked for',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  IN_PROGRESS: 'Work started',
+  COMPLETED: 'Work finished',
+  CANCELLED: 'Withdrawn',
 };
 
 export const CONFLICT_STATUS: Record<ConflictStatus, string> = {
-  OPEN: 'Not handled yet',
-  ACKNOWLEDGED: 'Being handled',
-  RESOLVED: 'Resolved',
-  DISMISSED: 'Not a real problem',
+  OPEN: 'Needs settling',
+  ACKNOWLEDGED: 'Being settled',
+  RESOLVED: 'Settled',
+  DISMISSED: 'Not a problem',
 };
 
 export const ACTION: Record<WorkflowAction, string> = {
@@ -106,7 +120,7 @@ export const ACTION: Record<WorkflowAction, string> = {
   approve: 'Approve',
   reject: 'Reject',
   requestModification: 'Ask for changes',
-  cancel: 'Cancel this permit',
+  cancel: 'Withdraw application',
   startWork: 'Start work',
   complete: 'Mark as finished',
 };

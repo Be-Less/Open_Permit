@@ -1,22 +1,45 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router';
 import { get } from '../api/client';
+import type { AppNotification, Paginated } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import { linkFor } from '../lib/notices';
 import { PORTAL } from '../lib/portal';
+import { ErrorBoundary } from './ErrorBoundary';
+import { Icon } from './Icon';
+import { useToast } from './Toasts';
 import { Loading } from './ui';
 
-const UNREAD_REFRESH_MS = 60_000;
+const UNREAD_REFRESH_MS = 20_000;
 
+/**
+ * The notices link with its unread count. Checks for new notices every few
+ * seconds and pops up the newest one, so people see it without refreshing.
+ */
 function UnreadBell() {
   const [count, setCount] = useState(0);
+  const lastCount = useRef<number | null>(null);
   const location = useLocation();
+  const toast = useToast();
 
   useEffect(() => {
     let active = true;
-    const refresh = () =>
-      get<{ unreadCount: number }>('/notifications/unread-count')
-        .then((r) => active && setCount(r.unreadCount))
-        .catch(() => undefined);
+    const refresh = async () => {
+      try {
+        const { unreadCount } = await get<{ unreadCount: number }>('/notifications/unread-count');
+        if (!active) return;
+        if (lastCount.current !== null && unreadCount > lastCount.current) {
+          const newest = (await get<Paginated<AppNotification>>('/notifications?limit=1')).data[0];
+          if (active && newest) {
+            toast({ title: newest.title, body: newest.body, tone: 'info', link: linkFor(newest) });
+          }
+        }
+        lastCount.current = unreadCount;
+        setCount(unreadCount);
+      } catch {
+        // Offline for a moment: try again on the next tick.
+      }
+    };
     void refresh();
     const timer = setInterval(refresh, UNREAD_REFRESH_MS);
     return () => {
@@ -24,68 +47,54 @@ function UnreadBell() {
       clearInterval(timer);
     };
     // Refresh when the page changes, e.g. after reading notifications.
-  }, [location.pathname]);
+  }, [location.pathname, toast]);
 
   return (
     <NavLink to="/notifications" className="bell" aria-label={`Notices: ${count} unread`}>
-      🔔 Notices
-      {count > 0 && <span className="bell-count">{count}</span>}
+      <Icon name="bell" /> Notices
+      {count > 0 && (
+        <span key={count} className="bell-count">
+          {count}
+        </span>
+      )}
     </NavLink>
   );
 }
 
-/** Portal header used on every page, signed in or not. */
-export function PortalHeader({ right }: { right?: React.ReactNode }) {
+/** The dark top bar used on every page, signed in or not. */
+export function PortalHeader({ nav, right }: { nav?: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <>
-      {PORTAL.demo && (
-        <div className="demo-banner">
-          Demonstration system: data and municipal boundaries shown here are examples, not official records.
-        </div>
-      )}
-      <div className="gov-strip">
-        <span>
-          <strong>{PORTAL.owner}</strong>
-        </span>
-        <span>Dig once, restore once: one excavation, coordinated between all service providers</span>
+    <header className="topbar">
+      <div className="topbar-inner">
+        <Link to="/" className="brand">
+          <img src="/favicon.svg" alt="" className="seal" />
+          <span>
+            <strong>
+              {PORTAL.name}
+              {PORTAL.demo && <span className="beta">demo</span>}
+            </strong>
+            <small lang="ne">{PORTAL.nameNe}</small>
+          </span>
+        </Link>
+        {nav && <nav className="topnav">{nav}</nav>}
+        {right && <div className="topbar-right">{right}</div>}
       </div>
-      <header className="gov-header">
-        <div className="gov-header-inner">
-          <Link to="/" className="gov-title">
-            <img src="/favicon.svg" alt="" className="seal" />
-            <span>
-              <strong>
-                {PORTAL.name}
-                <span className="beta">beta</span>
-              </strong>
-              <small>Apply for and track permission to dig up public roads</small>
-            </span>
-          </Link>
-          {right}
-        </div>
-      </header>
-    </>
+    </header>
   );
 }
 
 export function PortalFooter() {
   return (
-    <footer className="gov-footer">
-      <div className="gov-footer-inner">
-        <div>
-          <strong>{PORTAL.name}</strong>
-          Road excavation permits for utilities, contractors and municipalities.
-        </div>
-        <div>
-          <strong>Who approves?</strong>
-          The municipality (or road authority) whose roads are dug up. Ward offices are informed.
-        </div>
-        <div>
-          <strong>Help</strong>
+    <footer className="site-footer">
+      <div className="site-footer-inner">
+        <img src="/favicon.svg" alt="" className="seal-small" />
+        <span>{PORTAL.name}</span>
+        <span className="footer-right">
           {PORTAL.helpline || PORTAL.email
             ? [PORTAL.helpline && `Helpline: ${PORTAL.helpline}`, PORTAL.email].filter(Boolean).join(' · ')
-            : 'Contact your municipality’s infrastructure section.'}
-        </div>
+            : 'Help: your municipality’s infrastructure section'}
+          {PORTAL.demo && ' · Demonstration with sample data'}
+        </span>
       </div>
     </footer>
   );
@@ -115,39 +124,42 @@ export function Layout() {
       label: has('UTILITY_PROVIDER') ? 'My applications' : has('AUTHORITY') ? 'Applications for our area' : 'Applications',
       show: !has('CONTRACTOR') || has('ADMIN') || has('UTILITY_PROVIDER'),
     },
-    { to: '/projects', label: has('CONTRACTOR') ? 'My jobs' : 'Road work', show: true },
+    { to: '/map', label: 'Road work map', show: true },
+    { to: '/projects', label: has('CONTRACTOR') ? 'My jobs' : 'Approved work', show: true },
     { to: '/admin', label: 'Offices & users', show: has('ADMIN') },
   ];
 
   return (
     <>
       <PortalHeader
+        nav={
+          <>
+            {links
+              .filter((l) => l.show)
+              .map((l) => (
+                <NavLink key={l.to} to={l.to} end={l.to === '/'}>
+                  {l.label}
+                </NavLink>
+              ))}
+          </>
+        }
         right={
-          <div className="header-user">
+          <>
+            <UnreadBell />
             <span className="who" title={user.email}>
               <strong>{user.name}</strong>
               <small>{office || 'Not a member of any office yet'}</small>
             </span>
-            <button className="btn btn-ghost btn-small" onClick={() => signOut()}>
-              Sign out
+            <button className="btn btn-light btn-small" onClick={() => signOut()}>
+              <Icon name="logout" size={18} /> Sign out
             </button>
-          </div>
+          </>
         }
       />
-      <nav className="gov-nav">
-        <div className="gov-nav-inner">
-          {links
-            .filter((l) => l.show)
-            .map((l) => (
-              <NavLink key={l.to} to={l.to} end={l.to === '/'}>
-                {l.label}
-              </NavLink>
-            ))}
-          <UnreadBell />
-        </div>
-      </nav>
-      <main className="container">
-        <Outlet />
+      <main className="container" id="main">
+        <ErrorBoundary resetKey={location.pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
       <PortalFooter />
     </>

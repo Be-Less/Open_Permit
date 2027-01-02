@@ -3,20 +3,13 @@ import { get, post } from '../api/client';
 import type { AppNotification, Paginated } from '../api/types';
 import { Empty, ErrorBox, Loading } from '../components/ui';
 import { formatDateTime } from '../lib/labels';
+import { linkFor } from '../lib/notices';
+import { usePageTitle } from '../lib/usePageTitle';
 import { useLoad } from '../lib/useLoad';
-
-/** Where a notification should take the user, from the ids it carries. */
-function linkFor(n: AppNotification): string | null {
-  const p = n.payload ?? {};
-  if (p.projectId) return `/projects/${p.projectId}`;
-  if (p.permitId) return `/permits/${p.permitId}`;
-  if (p.permitAId) return `/permits/${p.permitAId}`;
-  if (n.type === 'MEMBERSHIP_REQUESTED') return '/admin';
-  return null;
-}
 
 export function NotificationsPage() {
   const navigate = useNavigate();
+  usePageTitle('Notices');
   const { data, error, loading, reload } = useLoad(() =>
     get<Paginated<AppNotification> & { unreadCount: number }>('/notifications?limit=100'),
   );

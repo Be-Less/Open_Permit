@@ -12,10 +12,10 @@ import {
 import type { Geometry } from '../api/types';
 import { DEFAULT_CENTER, geometryPaths, markerPoint, type LatLng } from '../lib/geo';
 
-const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+export const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+export const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
-function FitTo({ points }: { points: LatLng[] }) {
+export function FitTo({ points }: { points: LatLng[] }) {
   const map = useMap();
   useEffect(() => {
     if (points.length === 1) map.setView(points[0], 17);
