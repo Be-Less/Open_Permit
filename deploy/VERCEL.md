@@ -5,11 +5,12 @@ Everything runs on Vercel and its storage partners, on free plans:
 | Part | Where | Notes |
 |---|---|---|
 | Website | Vercel (static files) | Built from `frontend/` |
-| API | **Vercel Function** `api/index.js` | The same NestJS API (`backend/src/serverless.ts`); every `/api/*` request goes to it |
+| API | **Vercel Function** `api/index.js` | The same NestJS API (`backend/src/serverless.ts`), bundled into one file at build time; every `/api/*` request goes to it |
 | Database | **Neon** Postgres (Vercel Marketplace) | PostGIS is supported; migrations run on production deployments |
 | Documents | **Vercel Blob, private store** | Browsers upload straight to it; the API checks every file before accepting it |
 
-The root `vercel.json` holds the build, routing and security headers. Nothing else needs configuring in code.
+The root `vercel.json` holds the build, routing, security headers and the region (`sin1`, Singapore: close to
+Nepal and next to the database). Nothing else needs configuring in code.
 
 > **Plan terms.** Vercel's free **Hobby** plan is for personal, **non-commercial** use, which fits a
 > demonstration or student project. A municipality running this for the public needs a paid plan or its own
@@ -30,6 +31,24 @@ on Vercel (`STORAGE_DRIVER=vercel-blob`):
 On a normal server (`STORAGE_DRIVER=disk`, the default) files go with the form as before.
 
 ## Steps
+
+**With the Vercel CLI** (what was used for the live deployment), from the repository folder:
+
+```bash
+npx vercel login
+npx vercel link --yes --project open-permit
+npx vercel blob create-store openpermit-documents --access private --region sin1 --yes \
+  --environment production --environment preview
+# Neon asks you to accept its Marketplace terms once, in the browser (the command prints the link):
+npx vercel integration add neon --billing-plan free_v3 --meta region=sin1 --meta auth=false --name openpermit-db
+printf '%s' "$(openssl rand -base64 48)" | npx vercel env add JWT_SECRET production
+printf 'vercel-blob' | npx vercel env add STORAGE_DRIVER production
+printf '3' | npx vercel env add DATABASE_POOL_MAX production
+printf '1' | npx vercel env add TRUST_PROXY production
+npx vercel deploy --prod
+```
+
+**Or in the dashboard:**
 
 1. **Create the project.** On vercel.com: *Add New → Project*, import the `Open_Permit` GitHub repository,
    keep the root directory as it is (`vercel.json` takes care of the build). The first deployment will fail
@@ -70,6 +89,11 @@ On a normal server (`STORAGE_DRIVER=disk`, the default) files go with the form a
 - **First request after a quiet period is slower.** Both the function and the free database sleep when idle.
 - **Database migrations run only on production deployments.** Preview deployments share the database and skip
   them.
+- **Why the API is bundled:** Vercel's Node runtime replaces the module loader and cannot `require()` ES
+  modules, and NestJS 12 is published only as ES modules. `backend/scripts/bundle-serverless.mjs` (esbuild)
+  converts and inlines everything into `backend/dist-vercel/serverless.cjs`; only the native `argon2` stays
+  outside. If you add a dependency and the function fails with `ERR_REQUIRE_ESM`, check it is bundled. You can
+  reproduce Vercel's behaviour locally with `node --no-experimental-require-module`.
 - **Rate limits are per function instance** on serverless hosting, so they are weaker than on a single server.
 - **Backups:** free plans keep little history. Export the database regularly (`pg_dump "$DATABASE_URL_UNPOOLED" -Fc > openpermit.dump`)
   and keep the copy safe: it contains personal data.

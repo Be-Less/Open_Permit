@@ -25,3 +25,6 @@ docker-compose.override.yml
 
 # Vercel project link (local only)
 .vercel
+.env*
+# (kept for the Vercel CLI, which re-adds it otherwise) example settings stay tracked:
+!.env.example
