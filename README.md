@@ -20,6 +20,9 @@ only once.
 
 > **Deploying to a server?** See [deploy/README.md](deploy/README.md): Docker images, automatic HTTPS,
 > backups and restore, updates and a security checklist.
+>
+> **On Vercel?** See [deploy/VERCEL.md](deploy/VERCEL.md): website, API as a Vercel Function, Neon
+> database and private Vercel Blob for documents.
 
 ## Quick start
 

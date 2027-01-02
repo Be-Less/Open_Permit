@@ -283,6 +283,15 @@ export interface RegistrationRequirements {
   types: Record<RequestableType, { required: RequirementDocument[]; optional: RequirementDocument[]; panRequired: boolean }>;
   maxFileBytes: number;
   acceptedTypes: string[];
+  /** multipart: files go with the form. direct: each file is uploaded to storage first. */
+  uploadMode: 'multipart' | 'direct';
+}
+
+export interface UploadSlot {
+  pathname: string;
+  clientToken: string;
+  ticket: string;
+  expiresAt: number;
 }
 
 export interface OrganizationRequest {

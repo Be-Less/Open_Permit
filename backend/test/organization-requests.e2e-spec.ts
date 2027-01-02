@@ -102,6 +102,15 @@ describe('Organization registration requests (e2e)', () => {
         'image/jpeg',
         'image/png',
       ]);
+      // A normal server takes the files with the form; direct uploads are refused.
+      expect(res.body.uploadMode).toBe('multipart');
+      await http()
+        .post('/api/v1/organization-requests/upload-slots')
+        .expect(400);
+      await http()
+        .post('/api/v1/organization-requests/from-uploads')
+        .send({})
+        .expect(400);
       expect(res.body.types.AUTHORITY).toEqual({
         required: [
           {

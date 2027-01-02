@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import {
   MembershipRole,
@@ -28,22 +28,30 @@ import {
 import { roleForOrganizationType } from '../memberships/membership-rules';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { DocumentStorage } from './document-storage.service';
+import { DocumentStorage } from './storage/document-storage';
+import { UploadTickets } from './upload-tickets';
 import {
   ApproveOrganizationRequestDto,
   CreateOrganizationRequestDto,
+  CreateOrganizationRequestFromUploadsDto,
   DeclineOrganizationRequestDto,
   ListOrganizationRequestsQueryDto,
   OrganizationRequestDto,
   OrganizationRequestSubmittedDto,
+  RegistrationRequirementsDto,
   RequestStatusDto,
   RequestStatusQueryDto,
+  UploadSlotDto,
 } from './dto/organization-request.dto';
 import {
   DOCUMENT_LABEL,
+  type DocumentType,
+  MAX_DOCUMENT_BYTES,
+  MAX_FILES_PER_KIND,
+  PAN_REQUIRED,
   detectDocumentType,
   documentProblems,
-  PAN_REQUIRED,
+  requirements,
 } from './registration-rules';
 
 /** One uploaded file, as the multipart parser hands it over. */
@@ -52,6 +60,13 @@ export interface UploadedDocument {
   size: number;
   buffer: Buffer;
 }
+/** A document about to be checked, however it arrived. */
+interface Candidate {
+  kind: RegistrationDocumentKind;
+  originalName: string;
+  bytes: Buffer;
+}
+
 export type UploadedDocuments = Partial<
   Record<RegistrationDocumentKind, UploadedDocument[]>
 >;
@@ -90,35 +105,117 @@ export class OrganizationRequestsService {
     private readonly passwords: PasswordService,
     private readonly audit: AuditLogService,
     private readonly notifications: NotificationsService,
+    private readonly tickets: UploadTickets,
   ) {}
 
   // --- applying ----------------------------------------------------------------
 
+  /** What to upload and how (the website builds its form from this). */
+  requirements(): RegistrationRequirementsDto {
+    return {
+      ...requirements(),
+      uploadMode: this.storage.directUploads ? 'direct' : 'multipart',
+    };
+  }
+
+  /** Documents sent together with the form (multipart mode). */
   async submit(
     dto: CreateOrganizationRequestDto,
     files: UploadedDocuments,
   ): Promise<OrganizationRequestSubmittedDto> {
-    const uploads = (
+    const candidates = (
       Object.entries(files) as [RegistrationDocumentKind, UploadedDocument[]][]
-    ).flatMap(([kind, list]) => list.map((file) => ({ kind, file })));
+    ).flatMap(([kind, list]) =>
+      list.map((file) => ({
+        kind,
+        originalName: file.originalname,
+        bytes: file.buffer,
+      })),
+    );
+    return this.accept(dto, candidates, (c, mimeType) =>
+      this.storage.save(c.bytes, mimeType),
+    );
+  }
 
+  /** A place to upload one document straight to storage (direct mode). */
+  async createUploadSlot(): Promise<UploadSlotDto> {
+    this.requireDirectUploads();
+    const slot = await this.storage.createUploadSlot();
+    return { ...slot, ticket: this.tickets.issue(slot.pathname) };
+  }
+
+  /**
+   * Documents already uploaded to slots (direct mode). Each file is read back
+   * and checked exactly like a multipart upload before it is kept.
+   */
+  async submitUploaded(
+    dto: CreateOrganizationRequestFromUploadsDto,
+  ): Promise<OrganizationRequestSubmittedDto> {
+    this.requireDirectUploads();
+    const problems: string[] = [];
+    const candidates: (Candidate & { pathname: string })[] = [];
+    for (const doc of dto.documents) {
+      const name = `${DOCUMENT_LABEL[doc.kind]} (${doc.originalName})`;
+      const pathname = this.tickets.verify(doc.ticket);
+      if (!pathname) {
+        problems.push(
+          `${name}: the upload has expired or is not valid. Upload it again.`,
+        );
+        continue;
+      }
+      const bytes = await this.storage.readUpload(pathname, MAX_DOCUMENT_BYTES);
+      if (!bytes) {
+        problems.push(`${name} was not uploaded. Upload it again.`);
+      } else if (bytes.length > MAX_DOCUMENT_BYTES) {
+        problems.push(`${name} is larger than 5 MB`);
+      } else {
+        candidates.push({
+          kind: doc.kind,
+          originalName: doc.originalName,
+          bytes,
+          pathname,
+        });
+      }
+    }
+    if (new Set(candidates.map((c) => c.pathname)).size !== candidates.length) {
+      problems.push('The same upload was used for more than one document');
+    }
+    if (problems.length > 0) throw new BadRequestException(problems);
+    return this.accept(dto, candidates, (c) =>
+      this.storage.adoptUpload(c.pathname),
+    );
+  }
+
+  /** The checks every request passes, however its documents arrived; then it is recorded. */
+  private async accept<C extends Candidate>(
+    dto: CreateOrganizationRequestDto,
+    candidates: C[],
+    keep: (candidate: C, mimeType: DocumentType) => Promise<string>,
+  ): Promise<OrganizationRequestSubmittedDto> {
+    const kinds = candidates.map((c) => c.kind);
     const problems = [
       ...(PAN_REQUIRED[dto.type] && !dto.panNumber
         ? ['PAN number is required for this kind of organization']
         : []),
-      ...documentProblems(
-        dto.type,
-        uploads.map((u) => u.kind),
-      ),
+      ...documentProblems(dto.type, kinds),
+      ...[...new Set(kinds)]
+        .filter(
+          (kind) =>
+            kinds.filter((k) => k === kind).length > MAX_FILES_PER_KIND[kind],
+        )
+        .map(
+          (kind) =>
+            `Send at most ${MAX_FILES_PER_KIND[kind]} ${DOCUMENT_LABEL[kind]}`,
+        ),
     ];
-    const checked = uploads.map(({ kind, file }) => {
-      const mimeType = detectDocumentType(file.buffer);
-      if (!mimeType || file.size === 0) {
+    const checked = candidates.map((c) => {
+      const mimeType = detectDocumentType(c.bytes);
+      if (!mimeType || c.bytes.length === 0) {
         problems.push(
-          `${DOCUMENT_LABEL[kind]} (${file.originalname}) is not a PDF, JPG or PNG file`,
+          `${DOCUMENT_LABEL[c.kind]} (${c.originalName}) is not a PDF, JPG or PNG file`,
         );
       }
-      return { kind, file, mimeType: mimeType ?? 'application/pdf' };
+      return { candidate: c, mimeType: mimeType ?? 'application/pdf' };
     });
     if (problems.length > 0) throw new BadRequestException(problems);
 
@@ -144,19 +241,19 @@ export class OrganizationRequestsService {
     }
 
     const passwordHash = await this.passwords.hash(dto.contactPassword);
-    const stored: string[] = [];
+    const kept: string[] = [];
     try {
       const documents = [];
-      for (const { kind, file, mimeType } of checked) {
-        const { key, sha256 } = await this.storage.save(file.buffer);
-        stored.push(key);
+      for (const { candidate, mimeType } of checked) {
+        const key = await keep(candidate, mimeType);
+        kept.push(key);
         documents.push({
-          kind,
-          originalName: file.originalname.slice(0, 255),
+          kind: candidate.kind,
+          originalName: candidate.originalName.slice(0, 255),
           mimeType,
-          sizeBytes: file.size,
+          sizeBytes: candidate.bytes.length,
           storageKey: key,
-          sha256,
+          sha256: createHash('sha256').update(candidate.bytes).digest('hex'),
         });
       }
       const request = await this.createWithUniqueReference(
@@ -167,7 +264,7 @@ export class OrganizationRequestsService {
       return { reference: request.reference, status: request.status };
     } catch (error) {
       // Nothing was recorded: do not leave orphaned personal documents behind.
-      await Promise.all(stored.map((key) => this.storage.remove(key)));
+      await Promise.all(kept.map((key) => this.storage.remove(key)));
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
@@ -177,6 +274,14 @@ export class OrganizationRequestsService {
         );
       }
       throw error;
+    }
+  }
+
+  private requireDirectUploads(): void {
+    if (!this.storage.directUploads) {
+      throw new BadRequestException(
+        'This server takes documents together with the form (upload mode "multipart"), not as separate uploads.',
+      );
     }
   }
 
@@ -298,7 +403,10 @@ export class OrganizationRequestsService {
       where: { id: documentId, requestId: id },
     });
     if (!document) throw new NotFoundException('Document not found');
-    return { ...document, stream: this.storage.read(document.storageKey) };
+    return {
+      ...document,
+      stream: await this.storage.read(document.storageKey),
+    };
   }
 
   /** Creates the organization and the contact person's account, ready to sign in. */

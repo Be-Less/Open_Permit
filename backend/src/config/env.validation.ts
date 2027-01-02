@@ -2,6 +2,7 @@ import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -10,6 +11,7 @@ import {
   Max,
   Min,
   MinLength,
+  ValidateIf,
   ValidationError,
   validateSync,
 } from 'class-validator';
@@ -136,6 +138,35 @@ export class EnvironmentVariables {
   @IsString()
   @MinLength(1)
   UPLOAD_DIR: string = 'storage/uploads';
+
+  /**
+   * Where registration documents are kept: "disk" (UPLOAD_DIR, for a normal
+   * server) or "vercel-blob" (a private Vercel Blob store, for serverless
+   * hosting, where browsers upload straight to storage).
+   */
+  @IsIn(['disk', 'vercel-blob'])
+  STORAGE_DRIVER: 'disk' | 'vercel-blob' = 'disk';
+
+  /** Read-write token of the private Vercel Blob store (vercel-blob only). */
+  @ValidateIf(
+    (env: EnvironmentVariables) => env.STORAGE_DRIVER === 'vercel-blob',
+  )
+  @IsString()
+  @MinLength(20, {
+    message:
+      'BLOB_READ_WRITE_TOKEN is required when STORAGE_DRIVER=vercel-blob',
+  })
+  BLOB_READ_WRITE_TOKEN?: string;
+
+  /**
+   * Most database connections one server process opens. Keep it small on
+   * serverless hosting, where many copies run at once (e.g. 3).
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  DATABASE_POOL_MAX: number = 10;
 }
 
 export function validateEnv(

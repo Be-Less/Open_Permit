@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModuleBuilder } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
@@ -27,9 +27,14 @@ export interface TestApp {
  * through the production authentication guard.
  */
 export async function createTestApp(
-  options: { today?: string } = {},
+  options: {
+    today?: string;
+    /** Replace providers, e.g. a fake document store. */
+    configure?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
+  } = {},
 ): Promise<TestApp> {
   let builder = Test.createTestingModule({ imports: [AppModule] });
+  if (options.configure) builder = options.configure(builder);
   if (options.today) {
     // A fixed "today" (midday in Kathmandu) so date rules are deterministic.
     const today = options.today;

@@ -7,6 +7,7 @@ import type {
   RequestableType,
   RequestStatus,
   RequirementDocument,
+  UploadSlot,
 } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
 import { PortalFooter, PortalHeader } from '../components/Layout';
@@ -145,6 +146,7 @@ export function RegisterOrganizationPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reference, setReference] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   const toast = useToast();
 
   const rules = type && requirements.data ? requirements.data.types[type] : null;
@@ -192,22 +194,40 @@ export function RegisterOrganizationPage() {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const form = new FormData();
-    form.append('type', type!);
-    for (const [key, value] of Object.entries({ ...org, ...contact })) {
-      if (value.trim() || key === 'contactPassword') form.append(key, key === 'contactPassword' ? value : value.trim());
-    }
-    for (const [kind, list] of Object.entries(files)) {
-      for (const file of list ?? []) form.append(kind, file, file.name);
-    }
+    const fields = Object.fromEntries(
+      Object.entries({ ...org, ...contact }).map(([key, value]) => [key, key === 'contactPassword' ? value : value.trim()]),
+    );
+    const chosen = Object.entries(files).flatMap(([kind, list]) => (list ?? []).map((file) => ({ kind, file })));
     try {
-      const result = await post<{ reference: string }>('/organization-requests', form);
+      let result: { reference: string };
+      if (requirements.data?.uploadMode === 'direct') {
+        // Each file goes straight to private storage with a one-file credential;
+        // the form then sends only the tickets, and the server checks every file.
+        const { put } = await import('@vercel/blob/client');
+        const documents = [];
+        for (const [i, { kind, file }] of chosen.entries()) {
+          setProgress(`Uploading document ${i + 1} of ${chosen.length}…`);
+          const slot = await post<UploadSlot>('/organization-requests/upload-slots');
+          await put(slot.pathname, file, { access: 'private', token: slot.clientToken, contentType: file.type });
+          documents.push({ kind, originalName: file.name, ticket: slot.ticket });
+        }
+        setProgress('Sending your request…');
+        result = await post('/organization-requests/from-uploads', { type, ...fields, documents });
+      } else {
+        const form = new FormData();
+        form.append('type', type!);
+        for (const [key, value] of Object.entries(fields)) if (value) form.append(key, value);
+        for (const { kind, file } of chosen) form.append(kind, file, file.name);
+        setProgress('Sending your request…');
+        result = await post<{ reference: string }>('/organization-requests', form);
+      }
       setReference(result.reference);
       window.scrollTo({ top: 0 });
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -462,7 +482,7 @@ export function RegisterOrganizationPage() {
                     ← Back
                   </button>
                   <button className="btn btn-primary" disabled={!confirmed || busy}>
-                    {busy ? 'Sending…' : 'Send for review'}
+                    {busy ? (progress ?? 'Sending…') : 'Send for review'}
                   </button>
                 </div>
               </>

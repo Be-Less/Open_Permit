@@ -1,0 +1,15 @@
+# Never upload local data, secrets or installed packages to Vercel.
+node_modules
+**/node_modules
+backend/dist
+backend/storage
+frontend/dist
+deploy/backups
+.env
+**/.env
+**/.env.*
+!**/.env.example
+package-lock.json
+!backend/package-lock.json
+!frontend/package-lock.json
+shared

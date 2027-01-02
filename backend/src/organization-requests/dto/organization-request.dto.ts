@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsEmail,
   IsEnum,
   IsIn,
@@ -9,6 +12,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import {
   OrganizationRequestStatus,
@@ -127,6 +131,57 @@ export class CreateOrganizationRequestDto {
   @MinLength(PASSWORD_MIN_LENGTH)
   @MaxLength(PASSWORD_MAX_LENGTH)
   contactPassword: string;
+}
+
+/** A document already uploaded straight to storage (direct upload mode). */
+export class UploadedDocumentDto {
+  @ApiProperty({ enum: RegistrationDocumentKind })
+  @IsEnum(RegistrationDocumentKind)
+  kind: RegistrationDocumentKind;
+
+  @ApiProperty({ example: 'registration.pdf', maxLength: 255 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  originalName: string;
+
+  @ApiProperty({
+    description:
+      'The ticket returned with the upload slot the file was uploaded to.',
+  })
+  @IsString()
+  @MaxLength(1000)
+  ticket: string;
+}
+
+/** The same details as the multipart form, with documents already in storage. */
+export class CreateOrganizationRequestFromUploadsDto extends CreateOrganizationRequestDto {
+  @ApiProperty({ type: [UploadedDocumentDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(12)
+  @ValidateNested({ each: true })
+  @Type(() => UploadedDocumentDto)
+  documents: UploadedDocumentDto[];
+}
+
+export class UploadSlotDto {
+  @ApiProperty({
+    example: 'incoming/7f1c…',
+    description: 'Where to upload the file.',
+  })
+  pathname: string;
+
+  @ApiProperty({ description: 'One-file credential for the storage service.' })
+  clientToken: string;
+
+  @ApiProperty({
+    description: 'Send this with the request to use the uploaded file.',
+  })
+  ticket: string;
+
+  @ApiProperty({ description: 'When the credential expires (ms since epoch).' })
+  expiresAt: number;
 }
 
 export class OrganizationRequestSubmittedDto {
@@ -311,6 +366,13 @@ export class RegistrationRequirementsDto {
 
   @ApiProperty({ example: ['application/pdf', 'image/jpeg', 'image/png'] })
   acceptedTypes: string[];
+
+  @ApiProperty({
+    enum: ['multipart', 'direct'],
+    description:
+      'multipart: send the files with the form. direct: upload each file to an upload slot first, then send the tickets.',
+  })
+  uploadMode: 'multipart' | 'direct';
 }
 
 export class RequestStatusDto {

@@ -44,6 +44,7 @@ import { ApiPaginatedResponse } from '../common/swagger/api-paginated-response.d
 import {
   ApproveOrganizationRequestDto,
   CreateOrganizationRequestDto,
+  CreateOrganizationRequestFromUploadsDto,
   DeclineOrganizationRequestDto,
   ListOrganizationRequestsQueryDto,
   OrganizationRequestDto,
@@ -51,16 +52,13 @@ import {
   RegistrationRequirementsDto,
   RequestStatusDto,
   RequestStatusQueryDto,
+  UploadSlotDto,
 } from './dto/organization-request.dto';
 import {
   OrganizationRequestsService,
   type UploadedDocuments,
 } from './organization-requests.service';
-import {
-  MAX_DOCUMENT_BYTES,
-  MAX_FILES_PER_KIND,
-  requirements,
-} from './registration-rules';
+import { MAX_DOCUMENT_BYTES, MAX_FILES_PER_KIND } from './registration-rules';
 
 const DOCUMENT_FIELDS = Object.values(RegistrationDocumentKind).map((name) => ({
   name,
@@ -113,7 +111,41 @@ export class OrganizationRequestsController {
   @Get('requirements')
   @ApiOkResponse({ type: RegistrationRequirementsDto })
   requirements(): RegistrationRequirementsDto {
-    return requirements();
+    return this.requests.requirements();
+  }
+
+  @Public()
+  @UseGuards(ThrottlerGuard)
+  @Post('upload-slots')
+  @ApiCreatedResponse({
+    type: UploadSlotDto,
+    description: 'Direct upload mode: where and how to upload one document',
+  })
+  @ApiBadRequestResponse({
+    description: 'This server uses multipart upload mode',
+  })
+  @ApiTooManyRequestsResponse()
+  createUploadSlot(): Promise<UploadSlotDto> {
+    return this.requests.createUploadSlot();
+  }
+
+  @Public()
+  @UseGuards(ThrottlerGuard)
+  @Post('from-uploads')
+  @ApiCreatedResponse({ type: OrganizationRequestSubmittedDto })
+  @ApiBadRequestResponse({
+    description:
+      'Invalid details, or an upload missing, expired, too large or not PDF / JPG / PNG',
+  })
+  @ApiConflictResponse({
+    description:
+      'Email already has an account or an open request, or the code is taken',
+  })
+  @ApiTooManyRequestsResponse()
+  submitUploaded(
+    @Body() dto: CreateOrganizationRequestFromUploadsDto,
+  ): Promise<OrganizationRequestSubmittedDto> {
+    return this.requests.submitUploaded(dto);
   }
 
   @Public()

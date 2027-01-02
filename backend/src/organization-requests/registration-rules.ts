@@ -67,7 +67,12 @@ export const MAX_FILES_PER_KIND: Record<Kind, number> = Object.fromEntries(
   Object.values(Kind).map((kind) => [kind, kind === Kind.OTHER ? 3 : 1]),
 ) as Record<Kind, number>;
 
-export type DocumentType = 'application/pdf' | 'image/jpeg' | 'image/png';
+export const ACCEPTED_DOCUMENT_TYPES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+] as const;
+export type DocumentType = (typeof ACCEPTED_DOCUMENT_TYPES)[number];
 
 /**
  * The file's real type, read from its first bytes. The name and the type the
@@ -102,7 +107,7 @@ export function requirements() {
       ]),
     ) as Record<RequestableType, ReturnType<typeof typeRequirements>>,
     maxFileBytes: MAX_DOCUMENT_BYTES,
-    acceptedTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+    acceptedTypes: [...ACCEPTED_DOCUMENT_TYPES],
   };
 }
 function typeRequirements() {
