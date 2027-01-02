@@ -8,7 +8,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 60,
-      "includeFiles": "{backend/dist/**,backend/node_modules/argon2/prebuilds/linux-x64/**}"
+      "includeFiles": "{backend/dist-vercel/**,backend/node_modules/argon2/prebuilds/linux-x64/**}"
     }
   },
   "rewrites": [
