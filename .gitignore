@@ -22,3 +22,6 @@ build/
 
 # Docker
 docker-compose.override.yml
+
+# Vercel project link (local only)
+.vercel
