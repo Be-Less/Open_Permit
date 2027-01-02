@@ -205,7 +205,7 @@ describe('Notifications (e2e)', () => {
   });
 
   describe('conflicts', () => {
-    it('each side learns about the other permit without its project details; reviewers hear about CRITICAL ones', async () => {
+    it('each side, including the submitter, learns about the other permit without its project details; reviewers hear about CRITICAL ones', async () => {
       const other = await createPermitRecord(t.prisma, {
         applicantOrganizationId: otherUtility.organization.id,
         createdById: otherUtility.user.id,
@@ -225,19 +225,26 @@ describe('Notifications (e2e)', () => {
         (n) => n.type === 'CONFLICT_DETECTED',
       );
       expect(colleagueConflict).toMatchObject({
-        title: `CRITICAL conflict detected for permit ${permit.permitNumber}`,
+        title: `Clash with ${otherUtility.organization.name}: your permit ${permit.permitNumber}`,
         body: expect.stringContaining(
-          `conflicts with permit ${other.permitNumber} (${otherUtility.organization.name})`,
+          `${otherUtility.organization.name}'s permit ${other.permitNumber}`,
         ),
       });
       expect(colleagueConflict.body).toMatch(
-        /work periods overlap from 2027-03-10 to 2027-03-15/,
+        /are at the same place, at the same time \(2027-03-10 to 2027-03-15\)/,
       );
+
+      // The person who submitted, and so caused the clash, is told as well.
+      expect(
+        (await inbox(applicant.user.id)).filter(
+          (n) => n.type === 'CONFLICT_DETECTED',
+        ),
+      ).toEqual([expect.objectContaining({ title: colleagueConflict.title })]);
 
       const [otherSide] = await inbox(otherUtility.user.id);
       expect(otherSide).toMatchObject({
         type: 'CONFLICT_DETECTED',
-        title: `CRITICAL conflict detected for permit ${other.permitNumber}`,
+        title: `Clash with ${applicant.organization.name}: your permit ${other.permitNumber}`,
       });
       expect(otherSide.body).toContain(permit.permitNumber);
       expect(otherSide.body).not.toContain('Ring Road water main');

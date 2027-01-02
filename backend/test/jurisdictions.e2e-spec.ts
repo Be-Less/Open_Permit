@@ -346,7 +346,7 @@ describe('Jurisdictions: who approves what (e2e)', () => {
     it('is told about the clash and can respond, without seeing the permit itself', async () => {
       expect(
         (await inbox(telecom.userId)).some((title) =>
-          title.includes('CRITICAL conflict'),
+          title.startsWith('Clash with'),
         ),
       ).toBe(true);
       await t

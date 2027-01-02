@@ -26,6 +26,11 @@ export interface NotificationInput {
   body: string;
   /** Identifiers a client can use to link to the subject (permitId, conflictId, ...). */
   payload?: Record<string, string | number | null>;
+  /**
+   * Also notify the person performing the action. For consequences they may
+   * not have seen on screen, such as a clash their submission created.
+   */
+  includeActor?: boolean;
 }
 
 const TITLE_MAX = 200;
@@ -42,12 +47,13 @@ export class NotificationsService {
 
   /**
    * Notifies the recipients, minus the person performing the action (no one
-   * is notified of their own action). Returns how many were created.
+   * is notified of their own action) unless `includeActor` is set. Returns
+   * how many were created.
    */
   async notify(tx: Tx, input: NotificationInput): Promise<number> {
     const actorId = currentRequestMetadata().actorId;
     const recipients = [...new Set(input.recipientIds)].filter(
-      (id) => id !== actorId,
+      (id) => input.includeActor || id !== actorId,
     );
     if (recipients.length === 0) return 0;
 

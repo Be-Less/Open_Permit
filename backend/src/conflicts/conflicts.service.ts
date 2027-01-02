@@ -98,18 +98,19 @@ type AnnouncedConflict = Prisma.ConflictGetPayload<object> & {
 };
 
 /** "work sites overlap and work periods overlap on 2027-03-10 to 2027-03-15" */
+/** "at the same place, at the same time (2027-03-10 to 2027-03-15)" or "3.0 m apart, ...". */
 function describe(conflict: Prisma.ConflictGetPayload<object>): string {
   const where =
     conflict.spatialRelation === 'OVERLAP'
-      ? 'work sites overlap'
-      : `work sites are ${Number(conflict.distanceMeters).toFixed(1)} m apart`;
+      ? 'at the same place'
+      : `${Number(conflict.distanceMeters).toFixed(1)} m apart`;
   const when =
     conflict.temporalRelation === 'OVERLAP' &&
     conflict.overlapStartDate &&
     conflict.overlapEndDate
-      ? `work periods overlap from ${fromDbDate(conflict.overlapStartDate)} to ${fromDbDate(conflict.overlapEndDate)}`
-      : `work periods are ${conflict.gapDays} days apart`;
-  return `${where} and ${when}`;
+      ? `at the same time (${fromDbDate(conflict.overlapStartDate)} to ${fromDbDate(conflict.overlapEndDate)})`
+      : `${conflict.gapDays} days apart`;
+  return `${where}, ${when}`;
 }
 
 const decimal = (value: Prisma.Decimal | null) =>
@@ -509,7 +510,11 @@ export class ConflictsService {
     for (const conflict of conflicts) {
       const a = permits.get(conflict.permitAId)!;
       const b = permits.get(conflict.permitBId)!;
-      const verb = conflict.reopened ? 'reopened' : 'detected';
+      const clash = conflict.reopened
+        ? 'Clash found again'
+        : conflict.severity === ConflictSeverity.CRITICAL
+          ? 'Clash'
+          : 'Nearby work';
       const payload = {
         conflictId: conflict.id,
         severity: conflict.severity,
@@ -524,6 +529,7 @@ export class ConflictsService {
               { mine: b, other: a },
             ];
 
+      // Both applicants are told, including whoever caused the clash.
       for (const { mine, other } of sides) {
         await this.notifications.notify(tx, {
           recipientIds: await this.notifications.membersOf(
@@ -532,11 +538,15 @@ export class ConflictsService {
             [MembershipRole.UTILITY_PROVIDER],
           ),
           type: NotificationType.CONFLICT_DETECTED,
-          title: `${conflict.severity} conflict ${verb} for permit ${mine.permitNumber}`,
+          title: `${clash} with ${other.applicantOrganization.name}: your permit ${mine.permitNumber}`,
           body:
-            `Permit ${mine.permitNumber} conflicts with permit ${other.permitNumber} ` +
-            `(${other.applicantOrganization.name}): ${describe(conflict)}.`,
-          payload,
+            `Your permit ${mine.permitNumber} and ${other.applicantOrganization.name}'s ` +
+            `permit ${other.permitNumber} are ${describe(conflict)}. The approving ` +
+            `municipality will coordinate; open your permit to see it on the map or to ` +
+            `write to ${other.applicantOrganization.name}.`,
+          // permitId: the reader's own permit, the one they can open.
+          payload: { ...payload, permitId: mine.id },
+          includeActor: true,
         });
       }
 
@@ -550,11 +560,14 @@ export class ConflictsService {
         await this.notifications.notify(tx, {
           recipientIds: reviewers,
           type: NotificationType.CONFLICT_DETECTED,
-          title: `CRITICAL conflict ${verb}: ${a.permitNumber} and ${b.permitNumber}`,
+          title: `Clash to settle: ${a.permitNumber} and ${b.permitNumber}`,
           body:
-            `Permits ${a.permitNumber} (${a.applicantOrganization.name}) and ` +
-            `${b.permitNumber} (${b.applicantOrganization.name}): ${describe(conflict)}.`,
+            `${a.applicantOrganization.name} (permit ${a.permitNumber}) and ` +
+            `${b.applicantOrganization.name} (permit ${b.permitNumber}) are ` +
+            `${describe(conflict)}. Settle it, for example by one shared trench or ` +
+            `different dates, before approving.`,
           payload,
+          includeActor: true,
         });
       }
     }
